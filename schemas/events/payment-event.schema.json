@@ -1,0 +1,273 @@
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GPNIP Payment Event",
+  "description": "Canonical event contract for GPNIP payment lifecycle events.",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/AUTHORIZATION_APPROVED" },
+    { "$ref": "#/$defs/AUTHORIZATION_DECLINED" },
+    { "$ref": "#/$defs/CAPTURE_COMPLETED" },
+    { "$ref": "#/$defs/CLEARING_ACCEPTED" },
+    { "$ref": "#/$defs/SETTLEMENT_COMPLETED" }
+  ],
+  "$defs": {
+    "baseEvent": {
+      "type": "object",
+      "required": [
+        "event_id",
+        "transaction_id",
+        "correlation_id",
+        "event_type",
+        "event_timestamp",
+        "event_sequence",
+        "schema_version",
+        "source_system",
+        "payload"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transaction_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "correlation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "event_type": {
+          "type": "string"
+        },
+        "event_timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "event_sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "schema_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+$"
+        },
+        "source_system": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {
+          "type": "object"
+        }
+      }
+    },
+    "authorizationPayload": {
+      "type": "object",
+      "required": [
+        "authorization_id",
+        "authorization_status",
+        "requested_amount",
+        "currency_code",
+        "response_code",
+        "issuer_id"
+      ],
+      "properties": {
+        "authorization_id": {
+          "type": "string"
+        },
+        "authorization_status": {
+          "type": "string",
+          "enum": ["APPROVED", "DECLINED"]
+        },
+        "requested_amount": {
+          "$ref": "#/$defs/amount"
+        },
+        "currency_code": {
+          "$ref": "#/$defs/currency"
+        },
+        "response_code": {
+          "type": "string"
+        },
+        "issuer_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AUTHORIZATION_APPROVED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": {
+              "const": "AUTHORIZATION_APPROVED"
+            },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/authorizationPayload" },
+                {
+                  "properties": {
+                    "authorization_status": {
+                      "const": "APPROVED"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "AUTHORIZATION_DECLINED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": {
+              "const": "AUTHORIZATION_DECLINED"
+            },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/authorizationPayload" },
+                {
+                  "properties": {
+                    "authorization_status": {
+                      "const": "DECLINED"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "CAPTURE_COMPLETED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": {
+              "const": "CAPTURE_COMPLETED"
+            },
+            "payload": {
+              "type": "object",
+              "required": [
+                "capture_id",
+                "authorization_id",
+                "capture_amount",
+                "currency_code",
+                "capture_status"
+              ],
+              "properties": {
+                "capture_id": { "type": "string" },
+                "authorization_id": { "type": "string" },
+                "capture_amount": {
+                  "$ref": "#/$defs/amount"
+                },
+                "currency_code": {
+                  "$ref": "#/$defs/currency"
+                },
+                "capture_status": {
+                  "const": "COMPLETED"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "CLEARING_ACCEPTED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": {
+              "const": "CLEARING_ACCEPTED"
+            },
+            "payload": {
+              "type": "object",
+              "required": [
+                "clearing_id",
+                "capture_id",
+                "clearing_amount",
+                "currency_code",
+                "clearing_status"
+              ],
+              "properties": {
+                "clearing_id": { "type": "string" },
+                "capture_id": { "type": "string" },
+                "clearing_amount": {
+                  "$ref": "#/$defs/amount"
+                },
+                "currency_code": {
+                  "$ref": "#/$defs/currency"
+                },
+                "clearing_status": {
+                  "const": "ACCEPTED"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "SETTLEMENT_COMPLETED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": {
+              "const": "SETTLEMENT_COMPLETED"
+            },
+            "payload": {
+              "type": "object",
+              "required": [
+                "settlement_id",
+                "clearing_id",
+                "settlement_amount",
+                "settlement_currency",
+                "settlement_status",
+                "settlement_timestamp"
+              ],
+              "properties": {
+                "settlement_id": { "type": "string" },
+                "clearing_id": { "type": "string" },
+                "settlement_amount": {
+                  "$ref": "#/$defs/amount"
+                },
+                "settlement_currency": {
+                  "$ref": "#/$defs/currency"
+                },
+                "settlement_status": {
+                  "const": "COMPLETED"
+                },
+                "settlement_timestamp": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "amount": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,4})?$"
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    }
+  }
+}

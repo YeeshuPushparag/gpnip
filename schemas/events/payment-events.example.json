@@ -1,0 +1,91 @@
+
+[
+  {
+    "event_id": "evt-100001",
+    "transaction_id": "txn-100001",
+    "correlation_id": "corr-100001",
+    "event_type": "AUTHORIZATION_APPROVED",
+    "event_timestamp": "2026-12-16T10:15:00.000Z",
+    "event_sequence": 1,
+    "schema_version": "1.0",
+    "source_system": "payment-switch",
+    "payload": {
+      "authorization_id": "auth-100001",
+      "authorization_status": "APPROVED",
+      "requested_amount": "250.00",
+      "currency_code": "USD",
+      "response_code": "00",
+      "issuer_id": "iss-001"
+    }
+  },
+  {
+    "event_id": "evt-100002",
+    "transaction_id": "txn-100001",
+    "correlation_id": "corr-100001",
+    "event_type": "CAPTURE_COMPLETED",
+    "event_timestamp": "2026-12-16T10:16:00.000Z",
+    "event_sequence": 2,
+    "schema_version": "1.0",
+    "source_system": "capture-service",
+    "payload": {
+      "capture_id": "cap-100001",
+      "authorization_id": "auth-100001",
+      "capture_amount": "250.00",
+      "currency_code": "USD",
+      "capture_status": "COMPLETED"
+    }
+  },
+  {
+    "event_id": "evt-100003",
+    "transaction_id": "txn-100001",
+    "correlation_id": "corr-100001",
+    "event_type": "CLEARING_ACCEPTED",
+    "event_timestamp": "2026-12-16T10:17:00.000Z",
+    "event_sequence": 3,
+    "schema_version": "1.0",
+    "source_system": "clearing-service",
+    "payload": {
+      "clearing_id": "clr-100001",
+      "capture_id": "cap-100001",
+      "clearing_amount": "250.00",
+      "currency_code": "USD",
+      "clearing_status": "ACCEPTED"
+    }
+  },
+  {
+    "event_id": "evt-100004",
+    "transaction_id": "txn-100001",
+    "correlation_id": "corr-100001",
+    "event_type": "SETTLEMENT_COMPLETED",
+    "event_timestamp": "2026-12-16T10:18:00.000Z",
+    "event_sequence": 4,
+    "schema_version": "1.0",
+    "source_system": "settlement-service",
+    "payload": {
+      "settlement_id": "set-100001",
+      "clearing_id": "clr-100001",
+      "settlement_amount": "250.00",
+      "settlement_currency": "USD",
+      "settlement_status": "COMPLETED",
+      "settlement_timestamp": "2026-12-16T10:18:00.000Z"
+    }
+  },
+  {
+    "event_id": "evt-100005",
+    "transaction_id": "txn-100002",
+    "correlation_id": "corr-100002",
+    "event_type": "AUTHORIZATION_DECLINED",
+    "event_timestamp": "2026-12-16T10:20:00.000Z",
+    "event_sequence": 1,
+    "schema_version": "1.0",
+    "source_system": "payment-switch",
+    "payload": {
+      "authorization_id": "auth-100002",
+      "authorization_status": "DECLINED",
+      "requested_amount": "500.00",
+      "currency_code": "USD",
+      "response_code": "05",
+      "issuer_id": "iss-001"
+    }
+  }
+]
