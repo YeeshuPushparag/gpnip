@@ -64,6 +64,18 @@ events apart from `authentication_status`:
 | `authentication_status` | `PENDING`, `SUCCEEDED`, `FAILED` or `EXPIRED`, matching the event type |
 | `risk_score`, `risk_level` | The fraud engine's assessment that led to the decision |
 
+How authentication affects the authorization decision (ADR 0009):
+
+| Authentication result | Authorization |
+|---|---|
+| No events (frictionless) | Issuer rules decide |
+| `AUTHENTICATION_SUCCEEDED` | Issuer rules still decide; success does not guarantee approval |
+| `AUTHENTICATION_FAILED` or `AUTHENTICATION_EXPIRED` | Declined, response code `05` |
+| Decision `DECLINE` (high risk, no events) | Declined, response code `59` (suspected fraud) |
+
+Issuer rules (invalid transaction, limits, restricted card) are checked first, so a
+payment that breaks one carries that code instead.
+
 ### Authorization
 - AUTHORIZATION_REQUESTED
 - AUTHORIZATION_APPROVED

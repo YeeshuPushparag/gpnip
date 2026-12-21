@@ -26,6 +26,15 @@ DECLINE_RESPONSES = {
     "TRANSACTION_NOT_PERMITTED": "57",
     "EXCEEDS_WITHDRAWAL_LIMIT": "61",
     "RESTRICTED_CARD": "62",
+    # Authentication outcomes (see ADR 0009).
+    "SUSPECTED_FRAUD": "59",
+    "AUTHENTICATION_FAILED": "05",
+    "AUTHENTICATION_EXPIRED": "05",
+}
+
+_AUTHENTICATION_DECLINES = {
+    "AUTHENTICATION_FAILED": "AUTHENTICATION_FAILED",
+    "AUTHENTICATION_EXPIRED": "AUTHENTICATION_EXPIRED",
 }
 
 
@@ -134,10 +143,73 @@ def _sequence_after_pre_authorization(
     return len(ordered) + 1, _event_timestamp(last["event_timestamp"])
 
 
+def _authentication_decline(
+    transaction_id: str,
+    pre_authorization_events: list[dict] | None,
+    authentication_decision: dict | None,
+) -> tuple[str, str] | None:
+    """
+    Return a decline for the authentication result, or None.
+
+    A failed or expired challenge, or a DECLINE authentication decision, stops
+    the payment. A successful challenge or a frictionless decision does not
+    approve it: the issuer rules still apply. The decision, when given, must
+    agree with the challenge events.
+    """
+    events = pre_authorization_events or []
+    event_types = [e.get("event_type") for e in events]
+    outcome = next(
+        (t for t in event_types if t in _AUTHENTICATION_DECLINES), None
+    )
+    succeeded = "AUTHENTICATION_SUCCEEDED" in event_types
+
+    if authentication_decision is not None:
+        if not isinstance(authentication_decision, dict):
+            raise ValueError("authentication_decision must be an object.")
+
+        if authentication_decision.get("transaction_id") != transaction_id:
+            raise ValueError(
+                "Authentication decision belongs to another transaction."
+            )
+
+        action = authentication_decision.get("action")
+
+        if action not in ("FRICTIONLESS", "CHALLENGE", "DECLINE"):
+            raise ValueError("Unknown authentication action.")
+
+        if (action == "CHALLENGE") != bool(events):
+            raise ValueError(
+                "Authentication decision and challenge events disagree: a "
+                "challenge needs events, and only a challenge has them."
+            )
+
+        if events:
+            expected = authentication_decision.get("challenge_outcome")
+            actual = (
+                "SUCCEEDED" if succeeded else
+                outcome.removeprefix("AUTHENTICATION_") if outcome else None
+            )
+
+            if expected != actual:
+                raise ValueError(
+                    "Authentication decision and challenge outcome disagree."
+                )
+
+        if action == "DECLINE":
+            return "SUSPECTED_FRAUD", DECLINE_RESPONSES["SUSPECTED_FRAUD"]
+
+    if outcome is not None:
+        reason = _AUTHENTICATION_DECLINES[outcome]
+        return reason, DECLINE_RESPONSES[reason]
+
+    return None
+
+
 def authorize_transaction(
     transaction: dict,
     issuer_policies: Mapping[str, IssuerPolicy] = ISSUER_POLICIES,
     pre_authorization_events: list[dict] | None = None,
+    authentication_decision: dict | None = None,
 ) -> dict:
 
     required_fields = {
@@ -185,6 +257,13 @@ def authorize_transaction(
         raise ValueError(f"No authorization policy for issuer: {issuer_id}")
 
     decline = _decline_reason(transaction, policy)
+
+    if decline is None:
+        decline = _authentication_decline(
+            transaction["transaction_id"],
+            pre_authorization_events,
+            authentication_decision,
+        )
 
     if decline is None:
         status = "APPROVED"
@@ -239,9 +318,51 @@ def authorize_transaction(
 def authorize_transactions(
     transactions: list[dict],
     issuer_policies: Mapping[str, IssuerPolicy] = ISSUER_POLICIES,
+    authentication_decisions: list[dict] | None = None,
+    authentication_events: Mapping[str, list[dict]] | None = None,
 ) -> list[dict]:
+    """
+    Authorize every transaction.
 
-    return [
-        authorize_transaction(transaction, issuer_policies)
-        for transaction in transactions
-    ]
+    authentication_decisions / authentication_events:
+        Output of ``generate_authentication``. When given, every transaction
+        needs a decision, and challenged ones are authorized after their
+        challenge events.
+    """
+    if authentication_decisions is None:
+        if authentication_events:
+            raise ValueError(
+                "authentication_events need authentication_decisions."
+            )
+
+        return [
+            authorize_transaction(transaction, issuer_policies)
+            for transaction in transactions
+        ]
+
+    decisions = {d["transaction_id"]: d for d in authentication_decisions}
+    events = authentication_events or {}
+
+    results = []
+
+    for transaction in transactions:
+        decision = decisions.get(transaction["transaction_id"])
+
+        if decision is None:
+            raise ValueError(
+                f"No authentication decision for "
+                f"{transaction['transaction_id']}."
+            )
+
+        results.append(
+            authorize_transaction(
+                transaction,
+                issuer_policies,
+                pre_authorization_events=events.get(
+                    transaction["transaction_id"]
+                ),
+                authentication_decision=decision,
+            )
+        )
+
+    return results

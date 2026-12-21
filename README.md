@@ -21,7 +21,7 @@ or stored.
 | Disputes and chargebacks (state machine, refund-aware, in-flight cases) | Done |
 | Fraud scenarios and ground-truth labels | Done |
 | Fraud detection (rule-based scoring, signals, evaluation) | Done |
-| Risk-based authentication (OTP / 3-D Secure simulation) | Done (engine and events; authorization integration next) |
+| Risk-based authentication (OTP / 3-D Secure simulation) | Done (engine, events and authorization integration) |
 | Kafka producers, AWS, Airflow, Databricks | Planned |
 
 ## Repository layout

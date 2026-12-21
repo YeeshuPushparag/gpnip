@@ -45,9 +45,8 @@ password, PIN or CVV.
   also checks identity, consistent method and risk, status against event type and
   ordering around the authorization.
 - **Separate decisions.** A successful challenge does not guarantee approval, and
-  this step does not yet make a failed or expired challenge, or a `DECLINE`
-  decision, decline the payment. That coupling is the authorization integration
-  step. Until then the decision (`action`, `reason`) is a plain record.
+  this step does not make a failed or expired challenge, or a `DECLINE`
+  decision, decline the payment. That coupling is ADR 0009.
 - **PINs.** Nothing is stored. A later step can model a cardholder-verification
   method and a simulated PIN outcome for card-present payments on this same
   decision and outcome interface.
@@ -76,4 +75,4 @@ challenge or decline, against 1.5% of genuine spending.
 - One challenge per payment: retries, attempt counts and step-up between methods
   are not modelled.
 - The low-value limit ignores exchange rates.
-- Not wired to authorization yet; see above.
+- Wiring to authorization is ADR 0009.
