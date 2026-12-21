@@ -10,20 +10,50 @@ def generate_cards(
     count: int,
     customers: list[dict],
     seed: int = 42,
+    home_issuer_probability: float = 0.97,
+    as_of: datetime | None = None,
 ) -> list[dict]:
+    """
+    Generate synthetic cards.
+
+    Most cards are issued by a bank in the customer's own country
+    (``home_issuer_probability``); the rest use any issuer. ``as_of`` sets the
+    reference year for expiry dates and defaults to now.
+    """
     validate_count(count)
 
     if count > 0 and not customers:
         raise ValueError("Customers must exist before generating cards.")
 
+    if not 0.0 <= home_issuer_probability <= 1.0:
+        raise ValueError("home_issuer_probability must be between 0 and 1.")
+
+    if as_of is None:
+        as_of = datetime.now(timezone.utc)
+
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError("as_of must be a timezone-aware datetime.")
+
     rng = random.Random(seed)
-    current_year = datetime.now(timezone.utc).year
+    current_year = as_of.astimezone(timezone.utc).year
+
+    issuers_by_country = {}
+    for issuer in ISSUERS:
+        issuers_by_country.setdefault(
+            issuer["country_code"], []
+        ).append(issuer)
 
     cards = []
 
     for index in range(1, count + 1):
         customer = rng.choice(customers)
-        issuer = rng.choice(ISSUERS)
+
+        home_issuers = issuers_by_country.get(customer["country_code"])
+
+        if home_issuers and rng.random() < home_issuer_probability:
+            issuer = rng.choice(home_issuers)
+        else:
+            issuer = rng.choice(ISSUERS)
 
         expiry_year = current_year + rng.randint(1, 5)
         expiry_month = rng.randint(1, 12)

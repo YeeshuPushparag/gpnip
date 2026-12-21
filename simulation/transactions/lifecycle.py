@@ -1,17 +1,11 @@
 
 from collections import defaultdict
 
-
-AUTHORIZATION_TYPES = {
-    "AUTHORIZATION_APPROVED",
-    "AUTHORIZATION_DECLINED",
-}
-
-ALLOWED_EVENT_TYPES = AUTHORIZATION_TYPES | {
-    "CAPTURE_COMPLETED",
-    "CLEARING_ACCEPTED",
-    "SETTLEMENT_COMPLETED",
-}
+from simulation.transactions.event_types import (
+    ALLOWED_EVENT_TYPES,
+    AUTHORIZATION_TYPES,
+    PRE_AUTHORIZATION_TYPES,
+)
 
 
 def validate_transaction_lifecycle(events: list[dict]) -> None:
@@ -19,6 +13,8 @@ def validate_transaction_lifecycle(events: list[dict]) -> None:
     Validate payment lifecycle events grouped by transaction_id.
 
     Supports:
+        Optional pre-authorization events (for example authentication
+        challenges) that precede the authorization decision.
         One authorization per transaction.
         Multiple captures per authorization.
         One clearing per capture.
@@ -90,13 +86,34 @@ def _validate_transaction(
         for event in ordered_events
     ]
 
-    if event_types[0] not in AUTHORIZATION_TYPES:
+    # Pre-authorization events (if any) must come first.
+    pre_authorization_count = 0
+
+    while (
+        pre_authorization_count < len(event_types)
+        and event_types[pre_authorization_count] in PRE_AUTHORIZATION_TYPES
+    ):
+        pre_authorization_count += 1
+
+    if (
+        pre_authorization_count >= len(event_types)
+        or event_types[pre_authorization_count] not in AUTHORIZATION_TYPES
+    ):
         raise ValueError(
             f"Transaction {transaction_id} must start with authorization."
         )
 
+    lifecycle_events = ordered_events[pre_authorization_count:]
+    event_types = event_types[pre_authorization_count:]
+
+    if any(event_type in PRE_AUTHORIZATION_TYPES for event_type in event_types):
+        raise ValueError(
+            f"Invalid transition for transaction {transaction_id}: "
+            "pre-authorization events cannot follow the authorization."
+        )
+
     authorization_events = [
-        event for event in ordered_events
+        event for event in lifecycle_events
         if event["event_type"] in AUTHORIZATION_TYPES
     ]
 
@@ -108,7 +125,7 @@ def _validate_transaction(
     authorization_type = authorization_events[0]["event_type"]
 
     if authorization_type == "AUTHORIZATION_DECLINED":
-        if len(ordered_events) != 1:
+        if len(lifecycle_events) != 1:
             raise ValueError(
                 f"Invalid transition for transaction {transaction_id}: "
                 "AUTHORIZATION_DECLINED cannot have subsequent events."
@@ -129,7 +146,7 @@ def _validate_transaction(
             f"Invalid lifecycle stage ordering for transaction {transaction_id}."
         )
 
-    _validate_references(transaction_id, ordered_events)
+    _validate_references(transaction_id, lifecycle_events)
 
 
 def _validate_references(

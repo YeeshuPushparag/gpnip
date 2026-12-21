@@ -19,9 +19,12 @@ def _parse_timestamp(value: str) -> datetime:
     return timestamp
 
 
-def _next_timestamp(value: str) -> str:
+def _next_timestamp(
+    value: str,
+    delay: timedelta = timedelta(0),
+) -> str:
     return (
-        _parse_timestamp(value) + timedelta(milliseconds=1)
+        _parse_timestamp(value) + delay + timedelta(milliseconds=1)
     ).isoformat()
 
 
@@ -46,9 +49,14 @@ def capture_transaction(
     authorization_event: dict,
     capture_amount_minor: int | None = None,
     previous_capture_events: list[dict] | None = None,
+    delay: timedelta = timedelta(0),
 ) -> dict:
     """
     Capture part or all of an approved transaction.
+
+    ``delay`` is the time between the previous event (the authorization, or
+    the previous capture) and this capture. It defaults to none, which keeps
+    the event one millisecond after its predecessor.
 
     Multiple captures are supported against one authorization.
     The cumulative capture amount cannot exceed the authorized amount.
@@ -57,6 +65,12 @@ def capture_transaction(
     captures. Repeating the same call with the same inputs produces the
     same event.
     """
+
+    if not isinstance(delay, timedelta):
+        raise ValueError("delay must be a timedelta.")
+
+    if delay < timedelta(0):
+        raise ValueError("delay cannot be negative.")
 
     required_transaction_fields = {
         "transaction_id",
@@ -249,7 +263,7 @@ def capture_transaction(
     else:
         base_timestamp = authorization_event["event_timestamp"]
 
-    capture_timestamp = _next_timestamp(base_timestamp)
+    capture_timestamp = _next_timestamp(base_timestamp, delay)
 
     transaction_id = transaction["transaction_id"]
 

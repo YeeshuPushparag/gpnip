@@ -8,6 +8,7 @@ from simulation.authorization.policies import (
     ISSUER_POLICIES,
     IssuerPolicy,
 )
+from simulation.transactions.event_types import PRE_AUTHORIZATION_TYPES
 
 
 SUPPORTED_CURRENCIES = {
@@ -81,9 +82,62 @@ def _decline_reason(
     return None
 
 
+def _sequence_after_pre_authorization(
+    transaction_id: str,
+    pre_authorization_events: list[dict] | None,
+    transaction_timestamp: str,
+) -> tuple[int, str]:
+    """
+    Return (event_sequence, event_timestamp) for the authorization decision.
+
+    Without pre-authorization events the decision is sequence 1, one
+    millisecond after the transaction. With them (for example an
+    authentication challenge) it follows the last of those events.
+    """
+    if not pre_authorization_events:
+        return 1, _event_timestamp(transaction_timestamp)
+
+    if not isinstance(pre_authorization_events, list):
+        raise ValueError("pre_authorization_events must be a list.")
+
+    for event in pre_authorization_events:
+        if not isinstance(event, dict):
+            raise ValueError(
+                "Every pre-authorization event must be an event object."
+            )
+
+        if event.get("transaction_id") != transaction_id:
+            raise ValueError(
+                "Pre-authorization event belongs to another transaction."
+            )
+
+        if event.get("event_type") not in PRE_AUTHORIZATION_TYPES:
+            raise ValueError(
+                "Only pre-authorization events can precede an authorization."
+            )
+
+    ordered = sorted(
+        pre_authorization_events,
+        key=lambda event: event["event_sequence"],
+    )
+
+    if [event["event_sequence"] for event in ordered] != list(
+        range(1, len(ordered) + 1)
+    ):
+        raise ValueError(
+            "Pre-authorization event sequences must start at 1 "
+            "and be contiguous."
+        )
+
+    last = ordered[-1]
+
+    return len(ordered) + 1, _event_timestamp(last["event_timestamp"])
+
+
 def authorize_transaction(
     transaction: dict,
     issuer_policies: Mapping[str, IssuerPolicy] = ISSUER_POLICIES,
+    pre_authorization_events: list[dict] | None = None,
 ) -> dict:
 
     required_fields = {
@@ -153,15 +207,19 @@ def authorize_transaction(
         )
     )
 
+    event_sequence, event_timestamp = _sequence_after_pre_authorization(
+        transaction_id,
+        pre_authorization_events,
+        transaction["transaction_timestamp"],
+    )
+
     return {
         "event_id": event_id,
         "transaction_id": transaction_id,
         "correlation_id": correlation_id,
         "event_type": event_type,
-        "event_timestamp": _event_timestamp(
-            transaction["transaction_timestamp"]
-        ),
-        "event_sequence": 1,
+        "event_timestamp": event_timestamp,
+        "event_sequence": event_sequence,
         "schema_version": "1.0",
         "source_system": "payment_switch",
         "payload": {

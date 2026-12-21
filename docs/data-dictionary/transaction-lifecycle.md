@@ -34,6 +34,16 @@ Authorization Decision
 
 ## 3. Additional Lifecycle Events
 
+### Pre-authorization (cardholder authentication)
+- AUTHENTICATION_CHALLENGE_REQUESTED
+- AUTHENTICATION_SUCCEEDED
+- AUTHENTICATION_FAILED
+- AUTHENTICATION_EXPIRED
+
+These occur before the authorization decision and take the first event sequence
+numbers. A successful authentication does not guarantee approval; the authorization
+decision is separate. See `docs/decisions/0001-event-evolution.md`.
+
 ### Authorization
 - AUTHORIZATION_REQUESTED
 - AUTHORIZATION_APPROVED

@@ -1,0 +1,1594 @@
+diff --git a/.gitignore b/.gitignore
+index 6ff7378..3009742 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -221,3 +221,17 @@ __marimo__/
+ 
+ # Streamlit
+ .streamlit/secrets.toml
++
++# --- GPNIP project-specific ---
++# Generated simulation output (never commit generated datasets)
++data/
++output/
++*.jsonl
++*.parquet
++
++# Terraform / Databricks local state and credentials
++.terraform/
++*.tfstate
++*.tfstate.*
++*.tfvars
++.databricks/
+diff --git a/README.md b/README.md
+index eabdbbd..9e35ab7 100644
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,50 @@
+-# gpnip
+-Global Payment Network &amp; Intelligence Platform
++# GPNIP — Global Payment Network & Intelligence Platform
++
++GPNIP is a synthetic global payment-network simulator and the source system for a
++Databricks Lakehouse project. It generates payment lifecycle events (authorization,
++capture, clearing, settlement, and later refunds, disputes and fraud signals) that will
++be streamed through Amazon MSK and processed into Bronze, Silver and Gold Delta tables.
++
++All data is synthetic. No real card numbers, PINs, CVVs or personal data are generated
++or stored.
++
++## Current status
++
++| Area | Status |
++|---|---|
++| Entity generators (customers, cards, merchants, terminals) | Done |
++| Transaction generator | Done |
++| Authorization, capture, clearing, settlement engines | Done (multi-capture supported) |
++| Lifecycle validation and reconciliation | Done |
++| Refunds, disputes, fraud detection | In progress |
++| Risk-based authentication (OTP / 3-D Secure simulation) | Planned |
++| Kafka producers, AWS, Airflow, Databricks | Planned |
++
++## Repository layout
++
++```text
++simulation/    payment simulator (entities, engines, lifecycle, reconciliation)
++schemas/       canonical event contract (JSON Schema) and examples
++docs/          data dictionary and design decisions
++tests/         contract and integration tests
++```
++
++## Running the tests
++
++```bash
++python -m venv .venv
++source .venv/bin/activate        # Windows: .venv\Scripts\activate
++pip install -r requirements-dev.txt
++pytest
++```
++
++## Design principles
++
++- Deterministic, seeded generation so tests are reproducible.
++- One canonical event envelope (`event_id`, `transaction_id`, `correlation_id`,
++  `event_type`, `event_timestamp`, `event_sequence`, `schema_version`, `source_system`).
++- Monetary values are decimal strings or integer minor units, never floats.
++- Separate engines for each responsibility (authorization, capture, clearing, settlement).
++
++See `docs/data-dictionary/` for entity relationships, the event schema and the
++transaction lifecycle.
+diff --git a/docs/data-dictionary/transaction-lifecycle.md b/docs/data-dictionary/transaction-lifecycle.md
+index edc18d4..b1f9582 100644
+--- a/docs/data-dictionary/transaction-lifecycle.md
++++ b/docs/data-dictionary/transaction-lifecycle.md
+@@ -34,6 +34,16 @@ Authorization Decision
+ 
+ ## 3. Additional Lifecycle Events
+ 
++### Pre-authorization (cardholder authentication)
++- AUTHENTICATION_CHALLENGE_REQUESTED
++- AUTHENTICATION_SUCCEEDED
++- AUTHENTICATION_FAILED
++- AUTHENTICATION_EXPIRED
++
++These occur before the authorization decision and take the first event sequence
++numbers. A successful authentication does not guarantee approval; the authorization
++decision is separate. See `docs/decisions/0001-event-evolution.md`.
++
+ ### Authorization
+ - AUTHORIZATION_REQUESTED
+ - AUTHORIZATION_APPROVED
+diff --git a/docs/decisions/0001-event-evolution.md b/docs/decisions/0001-event-evolution.md
+new file mode 100644
+index 0000000..b2ef27a
+--- /dev/null
++++ b/docs/decisions/0001-event-evolution.md
+@@ -0,0 +1,41 @@
++# ADR 0001 — Event evolution and pre-authorization events
++
++Status: accepted
++
++## Context
++
++The first five event types (`AUTHORIZATION_APPROVED`, `AUTHORIZATION_DECLINED`,
++`CAPTURE_COMPLETED`, `CLEARING_ACCEPTED`, `SETTLEMENT_COMPLETED`) assumed the
++authorization decision is always `event_sequence` 1 and that no other event type
++exists. Refunds, disputes, fraud signals and risk-based authentication (OTP /
++3-D Secure) all require events outside that shape, and authentication
++challenges happen *before* the issuer's authorization decision.
++
++## Decision
++
++1. **Event-type registry.** `simulation/transactions/event_types.py` is the single
++   place that lists lifecycle event types and where they may appear:
++   pre-authorization, authorization, post-authorization.
++2. **Pre-authorization events.** Authentication events (`AUTHENTICATION_CHALLENGE_REQUESTED`,
++   `AUTHENTICATION_SUCCEEDED`, `AUTHENTICATION_FAILED`, `AUTHENTICATION_EXPIRED`)
++   share the transaction's `transaction_id` and `correlation_id` and take the first
++   sequence numbers. The authorization decision follows them in sequence.
++3. **Backward compatible.** A transaction without pre-authorization events is
++   unchanged: authorization is sequence 1, and every existing event, test and
++   example stays valid.
++4. **Authentication and authorization stay separate decisions.** Lifecycle and
++   reconciliation only validate structure and ordering. They do not make an
++   authentication success imply an approval.
++5. **Schema versioning.** The JSON schema is strict
++   (`unevaluatedProperties: false`, `additionalProperties: false`), so any new field
++   or event payload requires a schema version bump. New event types and payloads
++   will be added under `schema_version` 1.1 while 1.0 events remain valid.
++
++## Consequences
++
++- Event types listed in the registry but not yet in `payment-event.schema.json`
++  (the authentication events) have no payload contract yet. The contract is added
++  with the authentication engine.
++- Refunds and disputes still need an explicit decision on whether they use their
++  own `transaction_id` (sharing the original's `correlation_id`) or extend the
++  original lifecycle. That decision is recorded in a later ADR.
+diff --git a/docs/decisions/0002-lifecycle-timing.md b/docs/decisions/0002-lifecycle-timing.md
+new file mode 100644
+index 0000000..363f677
+--- /dev/null
++++ b/docs/decisions/0002-lifecycle-timing.md
+@@ -0,0 +1,30 @@
++# ADR 0002 — Configurable lifecycle timing
++
++Status: accepted
++
++## Context
++
++Every downstream event used to be exactly one millisecond after the previous
++one. That hides what the platform is meant to analyse: settlement delays,
++late-arriving and out-of-order events, and time-based reconciliation.
++
++## Decision
++
++- `simulation/transactions/timing.py` defines `LifecycleTiming`, with a
++  (min, max) delay range for capture, clearing and settlement.
++  Defaults: capture 1 minute to 6 hours after authorization, clearing 4 to 36
++  hours after capture, settlement 1 to 3 days after clearing.
++- Delays are sampled deterministically from `seed`, `transaction_id` and the
++  stage, so the same inputs always produce the same timeline.
++- The capture, clearing and settlement engines take an optional `delay`
++  (a `timedelta`). The default is zero, which preserves the previous
++  one-millisecond behaviour, so existing callers and tests are unaffected.
++- Event timestamps still strictly increase, as reconciliation requires, and a
++  settlement payload's `settlement_timestamp` still equals its event timestamp.
++
++## Consequences
++
++- Callers opt in to realistic timing by passing sampled delays to the engines.
++- A later simulation driver will do this for whole batches.
++- Pre-authorization events (authentication) will get their own short delay
++  range when the authentication engine is built.
+diff --git a/pytest.ini b/pytest.ini
+new file mode 100644
+index 0000000..c34e94f
+--- /dev/null
++++ b/pytest.ini
+@@ -0,0 +1,4 @@
++[pytest]
++testpaths = tests
++pythonpath = .
++addopts = -ra
+diff --git a/simulation/authorization/engine.py b/simulation/authorization/engine.py
+index 464e796..24dc00a 100644
+--- a/simulation/authorization/engine.py
++++ b/simulation/authorization/engine.py
+@@ -8,6 +8,7 @@ from simulation.authorization.policies import (
+     ISSUER_POLICIES,
+     IssuerPolicy,
+ )
++from simulation.transactions.event_types import PRE_AUTHORIZATION_TYPES
+ 
+ 
+ SUPPORTED_CURRENCIES = {
+@@ -81,9 +82,62 @@ def _decline_reason(
+     return None
+ 
+ 
++def _sequence_after_pre_authorization(
++    transaction_id: str,
++    pre_authorization_events: list[dict] | None,
++    transaction_timestamp: str,
++) -> tuple[int, str]:
++    """
++    Return (event_sequence, event_timestamp) for the authorization decision.
++
++    Without pre-authorization events the decision is sequence 1, one
++    millisecond after the transaction. With them (for example an
++    authentication challenge) it follows the last of those events.
++    """
++    if not pre_authorization_events:
++        return 1, _event_timestamp(transaction_timestamp)
++
++    if not isinstance(pre_authorization_events, list):
++        raise ValueError("pre_authorization_events must be a list.")
++
++    for event in pre_authorization_events:
++        if not isinstance(event, dict):
++            raise ValueError(
++                "Every pre-authorization event must be an event object."
++            )
++
++        if event.get("transaction_id") != transaction_id:
++            raise ValueError(
++                "Pre-authorization event belongs to another transaction."
++            )
++
++        if event.get("event_type") not in PRE_AUTHORIZATION_TYPES:
++            raise ValueError(
++                "Only pre-authorization events can precede an authorization."
++            )
++
++    ordered = sorted(
++        pre_authorization_events,
++        key=lambda event: event["event_sequence"],
++    )
++
++    if [event["event_sequence"] for event in ordered] != list(
++        range(1, len(ordered) + 1)
++    ):
++        raise ValueError(
++            "Pre-authorization event sequences must start at 1 "
++            "and be contiguous."
++        )
++
++    last = ordered[-1]
++
++    return len(ordered) + 1, _event_timestamp(last["event_timestamp"])
++
++
+ def authorize_transaction(
+     transaction: dict,
+     issuer_policies: Mapping[str, IssuerPolicy] = ISSUER_POLICIES,
++    pre_authorization_events: list[dict] | None = None,
+ ) -> dict:
+ 
+     required_fields = {
+@@ -153,15 +207,19 @@ def authorize_transaction(
+         )
+     )
+ 
++    event_sequence, event_timestamp = _sequence_after_pre_authorization(
++        transaction_id,
++        pre_authorization_events,
++        transaction["transaction_timestamp"],
++    )
++
+     return {
+         "event_id": event_id,
+         "transaction_id": transaction_id,
+         "correlation_id": correlation_id,
+         "event_type": event_type,
+-        "event_timestamp": _event_timestamp(
+-            transaction["transaction_timestamp"]
+-        ),
+-        "event_sequence": 1,
++        "event_timestamp": event_timestamp,
++        "event_sequence": event_sequence,
+         "schema_version": "1.0",
+         "source_system": "payment_switch",
+         "payload": {
+diff --git a/simulation/capture/engine.py b/simulation/capture/engine.py
+index b010e92..d016356 100644
+--- a/simulation/capture/engine.py
++++ b/simulation/capture/engine.py
+@@ -19,9 +19,12 @@ def _parse_timestamp(value: str) -> datetime:
+     return timestamp
+ 
+ 
+-def _next_timestamp(value: str) -> str:
++def _next_timestamp(
++    value: str,
++    delay: timedelta = timedelta(0),
++) -> str:
+     return (
+-        _parse_timestamp(value) + timedelta(milliseconds=1)
++        _parse_timestamp(value) + delay + timedelta(milliseconds=1)
+     ).isoformat()
+ 
+ 
+@@ -46,10 +49,15 @@ def capture_transaction(
+     authorization_event: dict,
+     capture_amount_minor: int | None = None,
+     previous_capture_events: list[dict] | None = None,
++    delay: timedelta = timedelta(0),
+ ) -> dict:
+     """
+     Capture part or all of an approved transaction.
+ 
++    ``delay`` is the time between the previous event (the authorization, or
++    the previous capture) and this capture. It defaults to none, which keeps
++    the event one millisecond after its predecessor.
++
+     Multiple captures are supported against one authorization.
+     The cumulative capture amount cannot exceed the authorized amount.
+ 
+@@ -58,6 +66,12 @@ def capture_transaction(
+     same event.
+     """
+ 
++    if not isinstance(delay, timedelta):
++        raise ValueError("delay must be a timedelta.")
++
++    if delay < timedelta(0):
++        raise ValueError("delay cannot be negative.")
++
+     required_transaction_fields = {
+         "transaction_id",
+         "amount_minor",
+@@ -249,7 +263,7 @@ def capture_transaction(
+     else:
+         base_timestamp = authorization_event["event_timestamp"]
+ 
+-    capture_timestamp = _next_timestamp(base_timestamp)
++    capture_timestamp = _next_timestamp(base_timestamp, delay)
+ 
+     transaction_id = transaction["transaction_id"]
+ 
+diff --git a/simulation/cards/generator.py b/simulation/cards/generator.py
+index 1f11429..e07c114 100644
+--- a/simulation/cards/generator.py
++++ b/simulation/cards/generator.py
+@@ -10,20 +10,50 @@ def generate_cards(
+     count: int,
+     customers: list[dict],
+     seed: int = 42,
++    home_issuer_probability: float = 0.97,
++    as_of: datetime | None = None,
+ ) -> list[dict]:
++    """
++    Generate synthetic cards.
++
++    Most cards are issued by a bank in the customer's own country
++    (``home_issuer_probability``); the rest use any issuer. ``as_of`` sets the
++    reference year for expiry dates and defaults to now.
++    """
+     validate_count(count)
+ 
+     if count > 0 and not customers:
+         raise ValueError("Customers must exist before generating cards.")
+ 
++    if not 0.0 <= home_issuer_probability <= 1.0:
++        raise ValueError("home_issuer_probability must be between 0 and 1.")
++
++    if as_of is None:
++        as_of = datetime.now(timezone.utc)
++
++    if as_of.tzinfo is None or as_of.utcoffset() is None:
++        raise ValueError("as_of must be a timezone-aware datetime.")
++
+     rng = random.Random(seed)
+-    current_year = datetime.now(timezone.utc).year
++    current_year = as_of.astimezone(timezone.utc).year
++
++    issuers_by_country = {}
++    for issuer in ISSUERS:
++        issuers_by_country.setdefault(
++            issuer["country_code"], []
++        ).append(issuer)
+ 
+     cards = []
+ 
+     for index in range(1, count + 1):
+         customer = rng.choice(customers)
+-        issuer = rng.choice(ISSUERS)
++
++        home_issuers = issuers_by_country.get(customer["country_code"])
++
++        if home_issuers and rng.random() < home_issuer_probability:
++            issuer = rng.choice(home_issuers)
++        else:
++            issuer = rng.choice(ISSUERS)
+ 
+         expiry_year = current_year + rng.randint(1, 5)
+         expiry_month = rng.randint(1, 12)
+diff --git a/simulation/clearing/engine.py b/simulation/clearing/engine.py
+index 287aec1..172db6b 100644
+--- a/simulation/clearing/engine.py
++++ b/simulation/clearing/engine.py
+@@ -153,10 +153,15 @@ def _validate_capture(capture_event: dict) -> dict:
+     }
+ 
+ 
+-def clear_captures(capture_events: list[dict]) -> list[dict]:
++def clear_captures(
++    capture_events: list[dict],
++    delay: timedelta = timedelta(0),
++) -> list[dict]:
+     """
+     Create one CLEARING_ACCEPTED event for each completed capture.
+ 
++    ``delay`` is the time between the last capture and clearing.
++
+     All captures must belong to the same transaction and authorization.
+     Capture events must be supplied in contiguous event-sequence order.
+     """
+@@ -165,6 +170,12 @@ def clear_captures(capture_events: list[dict]) -> list[dict]:
+             "capture_events must be a non-empty list."
+         )
+ 
++    if not isinstance(delay, timedelta):
++        raise ValueError("delay must be a timedelta.")
++
++    if delay < timedelta(0):
++        raise ValueError("delay cannot be negative.")
++
+     captures = [
+         _validate_capture(event)
+         for event in capture_events
+@@ -259,7 +270,7 @@ def clear_captures(capture_events: list[dict]) -> list[dict]:
+         )
+ 
+         clearing_timestamp = (
+-            last_timestamp + timedelta(milliseconds=index)
++            last_timestamp + delay + timedelta(milliseconds=index)
+         )
+ 
+         clearing_events.append(
+@@ -287,6 +298,9 @@ def clear_captures(capture_events: list[dict]) -> list[dict]:
+     return clearing_events
+ 
+ 
+-def clear_capture(capture_event: dict) -> dict:
++def clear_capture(
++    capture_event: dict,
++    delay: timedelta = timedelta(0),
++) -> dict:
+     """Backward-compatible single-capture clearing API."""
+-    return clear_captures([capture_event])[0]
++    return clear_captures([capture_event], delay=delay)[0]
+diff --git a/simulation/customers/generator.py b/simulation/customers/generator.py
+index 0870c2e..d2f03d4 100644
+--- a/simulation/customers/generator.py
++++ b/simulation/customers/generator.py
+@@ -1,14 +1,33 @@
+ 
+ import random
+-from datetime import timezone
++from datetime import datetime, timedelta, timezone
+ 
+ from simulation.entities.generation import create_faker, validate_count
+ from simulation.entities.reference_data import GEOGRAPHIES
+ 
+ 
+-def generate_customers(count: int, seed: int = 42) -> list[dict]:
++def generate_customers(
++    count: int,
++    seed: int = 42,
++    as_of: datetime | None = None,
++) -> list[dict]:
++    """
++    Generate synthetic customers.
++
++    ``as_of`` is the reference time for account creation dates. Pass a fixed,
++    timezone-aware value for fully reproducible output; it defaults to now.
++    """
+     validate_count(count)
+ 
++    if as_of is None:
++        as_of = datetime.now(timezone.utc)
++
++    if as_of.tzinfo is None or as_of.utcoffset() is None:
++        raise ValueError("as_of must be a timezone-aware datetime.")
++
++    as_of = as_of.astimezone(timezone.utc)
++    start_date = as_of - timedelta(days=5 * 365)
++
+     rng = random.Random(seed)
+     fake = create_faker(seed)
+ 
+@@ -18,8 +37,8 @@ def generate_customers(count: int, seed: int = 42) -> list[dict]:
+         geography = rng.choice(GEOGRAPHIES)
+ 
+         created_at = fake.date_time_between(
+-            start_date="-5y",
+-            end_date="now",
++            start_date=start_date,
++            end_date=as_of,
+             tzinfo=timezone.utc,
+         )
+ 
+diff --git a/simulation/settlement/engine.py b/simulation/settlement/engine.py
+index 092a2c4..dbb91b7 100644
+--- a/simulation/settlement/engine.py
++++ b/simulation/settlement/engine.py
+@@ -145,10 +145,15 @@ def _validate_clearing(clearing_event: dict) -> dict:
+     }
+ 
+ 
+-def settle_clearings(clearing_events: list[dict]) -> list[dict]:
++def settle_clearings(
++    clearing_events: list[dict],
++    delay: timedelta = timedelta(0),
++) -> list[dict]:
+     """
+     Create one SETTLEMENT_COMPLETED event for each accepted clearing.
+ 
++    ``delay`` is the time between the last clearing and settlement.
++
+     All clearing events must belong to the same transaction.
+     Their sequence numbers must be contiguous and supplied in order.
+     """
+@@ -157,6 +162,12 @@ def settle_clearings(clearing_events: list[dict]) -> list[dict]:
+             "clearing_events must be a non-empty list."
+         )
+ 
++    if not isinstance(delay, timedelta):
++        raise ValueError("delay must be a timedelta.")
++
++    if delay < timedelta(0):
++        raise ValueError("delay cannot be negative.")
++
+     clearings = [
+         _validate_clearing(event)
+         for event in clearing_events
+@@ -246,7 +257,7 @@ def settle_clearings(clearing_events: list[dict]) -> list[dict]:
+         )
+ 
+         settlement_timestamp = (
+-            last_timestamp + timedelta(milliseconds=index)
++            last_timestamp + delay + timedelta(milliseconds=index)
+         )
+ 
+         formatted_timestamp = _format_timestamp(
+@@ -277,8 +288,11 @@ def settle_clearings(clearing_events: list[dict]) -> list[dict]:
+     return settlement_events
+ 
+ 
+-def settle_clearing(clearing_event: dict) -> dict:
++def settle_clearing(
++    clearing_event: dict,
++    delay: timedelta = timedelta(0),
++) -> dict:
+     """
+     Backward-compatible API for settling a single clearing event.
+     """
+-    return settle_clearings([clearing_event])[0]
++    return settle_clearings([clearing_event], delay=delay)[0]
+diff --git a/simulation/transactions/event_types.py b/simulation/transactions/event_types.py
+new file mode 100644
+index 0000000..e954a38
+--- /dev/null
++++ b/simulation/transactions/event_types.py
+@@ -0,0 +1,42 @@
++"""Central registry of lifecycle event types.
++
++Keeping the registry in one place lets the lifecycle validator, the
++reconciliation logic and the engines agree on which events exist and where
++they may appear in a transaction's lifecycle.
++
++Lifecycle shape:
++
++    [pre-authorization events] -> authorization decision -> [post-authorization events]
++
++Pre-authorization events (for example cardholder authentication challenges)
++happen before the issuer decides. They share the transaction's
++``transaction_id`` and ``correlation_id`` and take the first event sequence
++numbers, so the authorization decision follows them in sequence.
++
++Transactions that have no pre-authorization events are unchanged: the
++authorization decision is event_sequence 1.
++"""
++
++AUTHORIZATION_TYPES = frozenset({
++    "AUTHORIZATION_APPROVED",
++    "AUTHORIZATION_DECLINED",
++})
++
++PRE_AUTHORIZATION_TYPES = frozenset({
++    "AUTHENTICATION_CHALLENGE_REQUESTED",
++    "AUTHENTICATION_SUCCEEDED",
++    "AUTHENTICATION_FAILED",
++    "AUTHENTICATION_EXPIRED",
++})
++
++POST_AUTHORIZATION_TYPES = frozenset({
++    "CAPTURE_COMPLETED",
++    "CLEARING_ACCEPTED",
++    "SETTLEMENT_COMPLETED",
++})
++
++ALLOWED_EVENT_TYPES = (
++    PRE_AUTHORIZATION_TYPES
++    | AUTHORIZATION_TYPES
++    | POST_AUTHORIZATION_TYPES
++)
+diff --git a/simulation/transactions/generator.py b/simulation/transactions/generator.py
+index 15dd1d0..8f2c626 100644
+--- a/simulation/transactions/generator.py
++++ b/simulation/transactions/generator.py
+@@ -29,10 +29,24 @@ def generate_transactions(
+     terminals: list[dict],
+     seed: int = 42,
+     as_of: datetime | None = None,
++    domestic_merchant_probability: float = 0.92,
+ ) -> list[dict]:
++    """
++    Generate synthetic purchase transactions, ordered by time.
++
++    Customers mostly shop in their own country
++    (``domestic_merchant_probability``), so cross-border activity is the
++    exception rather than the norm. Transaction IDs are assigned in
++    chronological order.
++    """
+ 
+     validate_count(count)
+ 
++    if not 0.0 <= domestic_merchant_probability <= 1.0:
++        raise ValueError(
++            "domestic_merchant_probability must be between 0 and 1."
++        )
++
+     if count == 0:
+         return []
+ 
+@@ -107,9 +121,16 @@ def generate_transactions(
+     if not eligible_merchants:
+         raise ValueError("No eligible merchants with active terminals.")
+ 
+-    transactions = []
++    merchants_by_country = {}
+ 
+-    for index in range(1, count + 1):
++    for merchant in eligible_merchants:
++        merchants_by_country.setdefault(
++            merchant["country_code"], []
++        ).append(merchant)
++
++    timed_transactions = []
++
++    for _ in range(count):
+ 
+         customer = rng.choice(eligible_customers)
+ 
+@@ -117,7 +138,17 @@ def generate_transactions(
+             active_cards_by_customer[customer["customer_id"]]
+         )
+ 
+-        merchant = rng.choice(eligible_merchants)
++        domestic_merchants = merchants_by_country.get(
++            customer["country_code"]
++        )
++
++        if (
++            domestic_merchants
++            and rng.random() < domestic_merchant_probability
++        ):
++            merchant = rng.choice(domestic_merchants)
++        else:
++            merchant = rng.choice(eligible_merchants)
+ 
+         terminal = rng.choice(
+             active_terminals_by_merchant[merchant["merchant_id"]]
+@@ -135,11 +166,14 @@ def generate_transactions(
+             tzinfo=timezone.utc,
+         )
+ 
+-        transactions.append({
+-            "transaction_id": f"txn-{index:012d}",
++        timed_transactions.append((transaction_timestamp, {
+             "customer_id": customer["customer_id"],
+             "card_id": card["card_id"],
+             "merchant_id": merchant["merchant_id"],
++            "merchant_category_code": merchant[
++                "merchant_category_code"
++            ],
++            "merchant_category": merchant["merchant_category"],
+             "terminal_id": terminal["terminal_id"],
+             "issuer_id": card["issuer_id"],
+             "acquirer_id": merchant["acquirer_id"],
+@@ -161,6 +195,17 @@ def generate_transactions(
+             "transaction_timestamp": (
+                 transaction_timestamp.isoformat()
+             ),
++        }))
++
++    # Chronological order (stable for equal timestamps); IDs follow time.
++    timed_transactions.sort(key=lambda item: item[0])
++
++    transactions = []
++
++    for index, (_, fields) in enumerate(timed_transactions, start=1):
++        transactions.append({
++            "transaction_id": f"txn-{index:012d}",
++            **fields,
+         })
+ 
+     return transactions
+diff --git a/simulation/transactions/lifecycle.py b/simulation/transactions/lifecycle.py
+index 9e05f87..1cb8e3c 100644
+--- a/simulation/transactions/lifecycle.py
++++ b/simulation/transactions/lifecycle.py
+@@ -1,17 +1,11 @@
+ 
+ from collections import defaultdict
+ 
+-
+-AUTHORIZATION_TYPES = {
+-    "AUTHORIZATION_APPROVED",
+-    "AUTHORIZATION_DECLINED",
+-}
+-
+-ALLOWED_EVENT_TYPES = AUTHORIZATION_TYPES | {
+-    "CAPTURE_COMPLETED",
+-    "CLEARING_ACCEPTED",
+-    "SETTLEMENT_COMPLETED",
+-}
++from simulation.transactions.event_types import (
++    ALLOWED_EVENT_TYPES,
++    AUTHORIZATION_TYPES,
++    PRE_AUTHORIZATION_TYPES,
++)
+ 
+ 
+ def validate_transaction_lifecycle(events: list[dict]) -> None:
+@@ -19,6 +13,8 @@ def validate_transaction_lifecycle(events: list[dict]) -> None:
+     Validate payment lifecycle events grouped by transaction_id.
+ 
+     Supports:
++        Optional pre-authorization events (for example authentication
++        challenges) that precede the authorization decision.
+         One authorization per transaction.
+         Multiple captures per authorization.
+         One clearing per capture.
+@@ -90,13 +86,34 @@ def _validate_transaction(
+         for event in ordered_events
+     ]
+ 
+-    if event_types[0] not in AUTHORIZATION_TYPES:
++    # Pre-authorization events (if any) must come first.
++    pre_authorization_count = 0
++
++    while (
++        pre_authorization_count < len(event_types)
++        and event_types[pre_authorization_count] in PRE_AUTHORIZATION_TYPES
++    ):
++        pre_authorization_count += 1
++
++    if (
++        pre_authorization_count >= len(event_types)
++        or event_types[pre_authorization_count] not in AUTHORIZATION_TYPES
++    ):
+         raise ValueError(
+             f"Transaction {transaction_id} must start with authorization."
+         )
+ 
++    lifecycle_events = ordered_events[pre_authorization_count:]
++    event_types = event_types[pre_authorization_count:]
++
++    if any(event_type in PRE_AUTHORIZATION_TYPES for event_type in event_types):
++        raise ValueError(
++            f"Invalid transition for transaction {transaction_id}: "
++            "pre-authorization events cannot follow the authorization."
++        )
++
+     authorization_events = [
+-        event for event in ordered_events
++        event for event in lifecycle_events
+         if event["event_type"] in AUTHORIZATION_TYPES
+     ]
+ 
+@@ -108,7 +125,7 @@ def _validate_transaction(
+     authorization_type = authorization_events[0]["event_type"]
+ 
+     if authorization_type == "AUTHORIZATION_DECLINED":
+-        if len(ordered_events) != 1:
++        if len(lifecycle_events) != 1:
+             raise ValueError(
+                 f"Invalid transition for transaction {transaction_id}: "
+                 "AUTHORIZATION_DECLINED cannot have subsequent events."
+@@ -129,7 +146,7 @@ def _validate_transaction(
+             f"Invalid lifecycle stage ordering for transaction {transaction_id}."
+         )
+ 
+-    _validate_references(transaction_id, ordered_events)
++    _validate_references(transaction_id, lifecycle_events)
+ 
+ 
+ def _validate_references(
+diff --git a/simulation/transactions/reconciliation.py b/simulation/transactions/reconciliation.py
+index 3eddf70..130fa3c 100644
+--- a/simulation/transactions/reconciliation.py
++++ b/simulation/transactions/reconciliation.py
+@@ -2,6 +2,8 @@
+ from datetime import datetime
+ from decimal import Decimal, InvalidOperation
+ 
++from simulation.transactions.event_types import PRE_AUTHORIZATION_TYPES
++
+ 
+ def _parse_timestamp(value: str, field_name: str) -> datetime:
+     if not isinstance(value, str):
+@@ -149,7 +151,10 @@ def _validate_reference(
+     return value
+ 
+ 
+-def _reconcile_declined(ordered: list[dict]) -> dict:
++def _reconcile_declined(
++    ordered: list[dict],
++    total_event_count: int | None = None,
++) -> dict:
+     if len(ordered) != 1:
+         raise ValueError(
+             "A declined transaction cannot contain subsequent events."
+@@ -179,7 +184,11 @@ def _reconcile_declined(ordered: list[dict]) -> dict:
+         "transaction_id": ordered[0]["transaction_id"],
+         "correlation_id": ordered[0]["correlation_id"],
+         "outcome": "DECLINED",
+-        "event_count": 1,
++        "event_count": (
++            total_event_count
++            if total_event_count is not None
++            else 1
++        ),
+         "amount": str(amount),
+         "currency": currency,
+         "reconciled": True,
+@@ -248,7 +257,28 @@ def reconcile_payment_lifecycle(events: list[dict]) -> dict:
+                 "exactly one clearing and one settlement."
+             )
+ 
+-    ordered = _validate_sequence_and_timestamps(events)
++    all_ordered = _validate_sequence_and_timestamps(events)
++
++    # Pre-authorization events (for example authentication challenges)
++    # precede the authorization decision. They are validated for identity,
++    # sequence and timestamps above; financial reconciliation starts at
++    # the authorization.
++    pre_authorization_count = 0
++
++    while (
++        pre_authorization_count < len(all_ordered)
++        and all_ordered[pre_authorization_count].get("event_type")
++        in PRE_AUTHORIZATION_TYPES
++    ):
++        pre_authorization_count += 1
++
++    ordered = all_ordered[pre_authorization_count:]
++
++    if not ordered:
++        raise ValueError(
++            "Invalid payment lifecycle event sequence: "
++            "no authorization decision found."
++        )
+ 
+     event_types = [
+         event.get("event_type")
+@@ -257,7 +287,7 @@ def reconcile_payment_lifecycle(events: list[dict]) -> dict:
+ 
+     # Declined authorization is terminal.
+     if event_types[0] == "AUTHORIZATION_DECLINED":
+-        return _reconcile_declined(ordered)
++        return _reconcile_declined(ordered, len(all_ordered))
+ 
+     if event_types[0] != "AUTHORIZATION_APPROVED":
+         raise ValueError(
+@@ -566,7 +596,7 @@ def reconcile_payment_lifecycle(events: list[dict]) -> dict:
+         "transaction_id": authorization["transaction_id"],
+         "correlation_id": authorization["correlation_id"],
+         "outcome": "SETTLED",
+-        "event_count": len(ordered),
++        "event_count": len(all_ordered),
+         "amount": str(total_settled),
+         "currency": authorization_currency,
+         "reconciled": True,
+diff --git a/simulation/transactions/timing.py b/simulation/transactions/timing.py
+new file mode 100644
+index 0000000..f61976d
+--- /dev/null
++++ b/simulation/transactions/timing.py
+@@ -0,0 +1,98 @@
++"""Configurable, deterministic timing for the payment lifecycle.
++
++Real payments do not clear and settle within milliseconds: capture happens
++minutes or hours after authorization, clearing is batched, and settlement
++typically lands one to a few days later. Realistic gaps are what make
++settlement-delay analytics, late-arriving events and out-of-order processing
++meaningful downstream.
++
++Delays are sampled deterministically from the transaction ID, the seed and
++the stage, so the same inputs always produce the same timeline.
++"""
++import random
++from dataclasses import dataclass
++from datetime import timedelta
++
++STAGES = ("capture", "clearing", "settlement")
++
++DelayRange = tuple[timedelta, timedelta]
++
++
++def _validate_range(name: str, delay_range: DelayRange) -> None:
++    if (
++        not isinstance(delay_range, tuple)
++        or len(delay_range) != 2
++        or not all(isinstance(d, timedelta) for d in delay_range)
++    ):
++        raise ValueError(f"{name} must be a (min, max) tuple of timedeltas.")
++
++    low, high = delay_range
++
++    if low < timedelta(0):
++        raise ValueError(f"{name} minimum cannot be negative.")
++
++    if high < low:
++        raise ValueError(f"{name} maximum cannot be less than its minimum.")
++
++
++@dataclass(frozen=True)
++class LifecycleTiming:
++    """Delay ranges (min, max) applied before each lifecycle stage."""
++
++    capture_delay: DelayRange = (timedelta(minutes=1), timedelta(hours=6))
++    clearing_delay: DelayRange = (timedelta(hours=4), timedelta(hours=36))
++    settlement_delay: DelayRange = (timedelta(days=1), timedelta(days=3))
++
++    def __post_init__(self) -> None:
++        _validate_range("capture_delay", self.capture_delay)
++        _validate_range("clearing_delay", self.clearing_delay)
++        _validate_range("settlement_delay", self.settlement_delay)
++
++    def range_for(self, stage: str) -> DelayRange:
++        if stage not in STAGES:
++            raise ValueError(f"Unknown lifecycle stage: {stage}")
++
++        return getattr(self, f"{stage}_delay")
++
++
++DEFAULT_TIMING = LifecycleTiming()
++
++NO_DELAY_TIMING = LifecycleTiming(
++    capture_delay=(timedelta(0), timedelta(0)),
++    clearing_delay=(timedelta(0), timedelta(0)),
++    settlement_delay=(timedelta(0), timedelta(0)),
++)
++
++
++def sample_delay(
++    transaction_id: str,
++    stage: str,
++    seed: int = 0,
++    timing: LifecycleTiming = DEFAULT_TIMING,
++) -> timedelta:
++    """Return a reproducible delay for one stage of one transaction."""
++    if not isinstance(transaction_id, str) or not transaction_id:
++        raise ValueError("transaction_id must be a non-empty string.")
++
++    low, high = timing.range_for(stage)
++
++    rng = random.Random(f"{seed}:{transaction_id}:{stage}")
++
++    seconds = rng.randint(
++        int(low.total_seconds()),
++        int(high.total_seconds()),
++    )
++
++    return timedelta(seconds=seconds)
++
++
++def sample_lifecycle_delays(
++    transaction_id: str,
++    seed: int = 0,
++    timing: LifecycleTiming = DEFAULT_TIMING,
++) -> dict[str, timedelta]:
++    """Return the delay before capture, clearing and settlement."""
++    return {
++        stage: sample_delay(transaction_id, stage, seed, timing)
++        for stage in STAGES
++    }
+diff --git a/tests/contracts/test_data_realism.py b/tests/contracts/test_data_realism.py
+new file mode 100644
+index 0000000..bdf1d5a
+--- /dev/null
++++ b/tests/contracts/test_data_realism.py
+@@ -0,0 +1,172 @@
++"""Realistic baselines for generated data.
++
++Fraud and authentication signals (unusual location, cross-border activity,
++velocity) only mean something against a realistic baseline, so these tests
++pin down the baseline behaviour of the generators.
++"""
++from datetime import datetime, timezone
++
++import pytest
++
++from simulation.cards.generator import generate_cards
++from simulation.customers.generator import generate_customers
++from simulation.entities.reference_data import ISSUERS
++from simulation.merchants.generator import generate_merchants
++from simulation.merchants.terminals import generate_merchant_terminals
++from simulation.transactions.generator import generate_transactions
++
++AS_OF = datetime(2026, 12, 19, 10, 0, 0, tzinfo=timezone.utc)
++ISSUER_COUNTRY = {i["issuer_id"]: i["country_code"] for i in ISSUERS}
++
++
++def build(count=2000, **transaction_options):
++    customers = generate_customers(400, seed=1, as_of=AS_OF)
++    cards = generate_cards(600, customers, seed=2, as_of=AS_OF)
++    merchants = generate_merchants(200, seed=3)
++    terminals = generate_merchant_terminals(merchants, seed=4)
++    transactions = generate_transactions(
++        count, customers, cards, merchants, terminals,
++        seed=5, as_of=AS_OF, **transaction_options,
++    )
++    return customers, cards, merchants, transactions
++
++
++def test_transactions_are_in_chronological_order_with_ordered_ids():
++    *_, transactions = build()
++
++    timestamps = [
++        datetime.fromisoformat(t["transaction_timestamp"])
++        for t in transactions
++    ]
++
++    assert timestamps == sorted(timestamps)
++
++    ids = [t["transaction_id"] for t in transactions]
++    assert ids == sorted(ids)
++    assert ids[0] == "txn-000000000001"
++    assert len(set(ids)) == len(ids)
++
++
++def test_most_transactions_are_domestic():
++    *_, transactions = build()
++
++    cross_border = sum(t["is_cross_border"] for t in transactions)
++
++    assert cross_border / len(transactions) < 0.15
++
++
++def test_cross_border_is_still_present():
++    *_, transactions = build()
++
++    assert any(t["is_cross_border"] for t in transactions)
++
++
++def test_domestic_probability_is_configurable():
++    *_, all_domestic = build(domestic_merchant_probability=1.0)
++    *_, mixed = build(domestic_merchant_probability=0.0)
++
++    domestic_rate = 1 - sum(t["is_cross_border"] for t in all_domestic) / len(
++        all_domestic
++    )
++    mixed_rate = 1 - sum(t["is_cross_border"] for t in mixed) / len(mixed)
++
++    assert domestic_rate > 0.9
++    assert mixed_rate < 0.5
++
++
++@pytest.mark.parametrize("value", [-0.1, 1.1])
++def test_invalid_domestic_probability_is_rejected(value):
++    customers, cards, merchants, _ = build(count=1)
++    terminals = generate_merchant_terminals(merchants, seed=4)
++
++    with pytest.raises(ValueError, match="domestic_merchant_probability"):
++        generate_transactions(
++            1, customers, cards, merchants, terminals,
++            domestic_merchant_probability=value,
++        )
++
++
++def test_transactions_carry_merchant_category():
++    _, _, merchants, transactions = build(count=200)
++    by_id = {m["merchant_id"]: m for m in merchants}
++
++    for transaction in transactions:
++        merchant = by_id[transaction["merchant_id"]]
++        assert (
++            transaction["merchant_category_code"]
++            == merchant["merchant_category_code"]
++        )
++        assert (
++            transaction["merchant_category"]
++            == merchant["merchant_category"]
++        )
++
++
++def test_cards_use_home_country_issuer_when_probability_is_one():
++    customers = generate_customers(200, seed=1, as_of=AS_OF)
++    cards = generate_cards(
++        300, customers, seed=2, home_issuer_probability=1.0, as_of=AS_OF
++    )
++    country = {c["customer_id"]: c["country_code"] for c in customers}
++
++    for card in cards:
++        assert (
++            ISSUER_COUNTRY[card["issuer_id"]] == country[card["customer_id"]]
++        )
++
++
++def test_most_cards_use_home_country_issuer_by_default():
++    customers = generate_customers(500, seed=1, as_of=AS_OF)
++    cards = generate_cards(1000, customers, seed=2, as_of=AS_OF)
++    country = {c["customer_id"]: c["country_code"] for c in customers}
++
++    home = sum(
++        ISSUER_COUNTRY[c["issuer_id"]] == country[c["customer_id"]]
++        for c in cards
++    )
++
++    assert home / len(cards) > 0.9
++
++
++def test_invalid_home_issuer_probability_is_rejected():
++    customers = generate_customers(5, seed=1, as_of=AS_OF)
++
++    with pytest.raises(ValueError, match="home_issuer_probability"):
++        generate_cards(5, customers, home_issuer_probability=1.5, as_of=AS_OF)
++
++
++def test_customers_and_cards_are_reproducible_with_fixed_as_of():
++    first_customers = generate_customers(50, seed=7, as_of=AS_OF)
++    second_customers = generate_customers(50, seed=7, as_of=AS_OF)
++
++    assert first_customers == second_customers
++    assert generate_cards(
++        80, first_customers, seed=8, as_of=AS_OF
++    ) == generate_cards(80, second_customers, seed=8, as_of=AS_OF)
++
++
++def test_customer_creation_dates_do_not_exceed_as_of():
++    customers = generate_customers(100, seed=7, as_of=AS_OF)
++
++    for customer in customers:
++        assert datetime.fromisoformat(customer["created_at"]) <= AS_OF
++
++
++def test_card_expiry_is_relative_to_as_of():
++    customers = generate_customers(50, seed=7, as_of=AS_OF)
++    cards = generate_cards(100, customers, seed=8, as_of=AS_OF)
++
++    for card in cards:
++        assert AS_OF.year + 1 <= card["expiry_year"] <= AS_OF.year + 5
++
++
++def test_naive_as_of_is_rejected():
++    naive = datetime(2026, 12, 19, 10, 0, 0)
++
++    with pytest.raises(ValueError, match="timezone-aware"):
++        generate_customers(1, as_of=naive)
++
++    customers = generate_customers(1, as_of=AS_OF)
++
++    with pytest.raises(ValueError, match="timezone-aware"):
++        generate_cards(1, customers, as_of=naive)
+diff --git a/tests/contracts/test_lifecycle_timing.py b/tests/contracts/test_lifecycle_timing.py
+new file mode 100644
+index 0000000..2bcad86
+--- /dev/null
++++ b/tests/contracts/test_lifecycle_timing.py
+@@ -0,0 +1,213 @@
++import json
++from datetime import datetime, timedelta
++from pathlib import Path
++
++import pytest
++from jsonschema import Draft202012Validator
++
++from simulation.authorization.engine import authorize_transaction
++from simulation.capture.engine import capture_transaction
++from simulation.clearing.engine import clear_capture, clear_captures
++from simulation.settlement.engine import settle_clearing, settle_clearings
++from simulation.transactions.lifecycle import validate_transaction_lifecycle
++from simulation.transactions.reconciliation import (
++    reconcile_payment_lifecycle,
++)
++from simulation.transactions.timing import (
++    DEFAULT_TIMING,
++    NO_DELAY_TIMING,
++    STAGES,
++    LifecycleTiming,
++    sample_delay,
++    sample_lifecycle_delays,
++)
++
++SCHEMA_PATH = (
++    Path(__file__).resolve().parents[2]
++    / "schemas" / "events" / "payment-event.schema.json"
++)
++
++
++@pytest.fixture
++def transaction():
++    return {
++        "transaction_id": "txn-timing-001",
++        "issuer_id": "iss-001",
++        "amount_minor": 12550,
++        "currency_code": "USD",
++        "currency_exponent": 2,
++        "is_cross_border": False,
++        "transaction_status": "PENDING_AUTHORIZATION",
++        "transaction_timestamp": "2026-12-19T10:00:00+00:00",
++    }
++
++
++@pytest.fixture
++def validator():
++    return Draft202012Validator(
++        json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
++    )
++
++
++def ts(event):
++    return datetime.fromisoformat(event["event_timestamp"])
++
++
++def test_delays_are_deterministic():
++    assert sample_lifecycle_delays("txn-1", seed=7) == sample_lifecycle_delays(
++        "txn-1", seed=7
++    )
++
++
++def test_delays_vary_by_transaction_and_seed():
++    first = sample_lifecycle_delays("txn-1", seed=7)
++
++    assert first != sample_lifecycle_delays("txn-2", seed=7)
++    assert first != sample_lifecycle_delays("txn-1", seed=8)
++
++
++def test_delays_stay_within_configured_ranges():
++    for index in range(200):
++        delays = sample_lifecycle_delays(f"txn-{index}", seed=1)
++
++        for stage in STAGES:
++            low, high = DEFAULT_TIMING.range_for(stage)
++            assert low <= delays[stage] <= high
++
++
++def test_no_delay_timing_produces_zero_delays():
++    delays = sample_lifecycle_delays("txn-1", timing=NO_DELAY_TIMING)
++
++    assert all(delay == timedelta(0) for delay in delays.values())
++
++
++def test_invalid_timing_configuration_is_rejected():
++    with pytest.raises(ValueError, match="cannot be negative"):
++        LifecycleTiming(capture_delay=(timedelta(-1), timedelta(1)))
++
++    with pytest.raises(ValueError, match="cannot be less"):
++        LifecycleTiming(
++            settlement_delay=(timedelta(days=2), timedelta(days=1))
++        )
++
++    with pytest.raises(ValueError, match="tuple of timedeltas"):
++        LifecycleTiming(clearing_delay=(1, 2))
++
++
++def test_unknown_stage_and_empty_id_are_rejected():
++    with pytest.raises(ValueError, match="Unknown lifecycle stage"):
++        sample_delay("txn-1", "refund")
++
++    with pytest.raises(ValueError, match="non-empty"):
++        sample_delay("", "capture")
++
++
++def test_delayed_single_capture_flow_is_valid(transaction, validator):
++    delays = sample_lifecycle_delays(transaction["transaction_id"], seed=3)
++
++    authorization = authorize_transaction(transaction)
++    capture = capture_transaction(
++        transaction, authorization, delay=delays["capture"]
++    )
++    clearing = clear_capture(capture, delay=delays["clearing"])
++    settlement = settle_clearing(clearing, delay=delays["settlement"])
++
++    events = [authorization, capture, clearing, settlement]
++
++    for event in events:
++        assert not list(validator.iter_errors(event))
++
++    validate_transaction_lifecycle(events)
++    result = reconcile_payment_lifecycle(events)
++
++    assert result["outcome"] == "SETTLED"
++    assert result["amount"] == "125.50"
++
++    assert ts(capture) - ts(authorization) >= delays["capture"]
++    assert ts(clearing) - ts(capture) >= delays["clearing"]
++    assert ts(settlement) - ts(clearing) >= delays["settlement"]
++
++    # Settlement lands days after authorization, not milliseconds.
++    assert ts(settlement) - ts(authorization) >= timedelta(days=1)
++
++
++def test_settlement_payload_timestamp_matches_event_timestamp(transaction):
++    authorization = authorize_transaction(transaction)
++    capture = capture_transaction(transaction, authorization)
++    clearing = clear_capture(capture, delay=timedelta(hours=5))
++    settlement = settle_clearing(clearing, delay=timedelta(days=2))
++
++    assert (
++        settlement["payload"]["settlement_timestamp"]
++        == settlement["event_timestamp"]
++    )
++
++
++def test_delayed_multi_capture_flow_reconciles(transaction, validator):
++    delays = sample_lifecycle_delays(transaction["transaction_id"], seed=4)
++
++    authorization = authorize_transaction(transaction)
++    first = capture_transaction(
++        transaction, authorization,
++        capture_amount_minor=5000, delay=timedelta(minutes=10),
++    )
++    second = capture_transaction(
++        transaction, authorization,
++        capture_amount_minor=7550,
++        previous_capture_events=[first],
++        delay=timedelta(hours=3),
++    )
++
++    clearings = clear_captures([first, second], delay=delays["clearing"])
++    settlements = settle_clearings(clearings, delay=delays["settlement"])
++
++    events = [authorization, first, second, *clearings, *settlements]
++
++    for event in events:
++        assert not list(validator.iter_errors(event))
++
++    assert ts(second) - ts(first) >= timedelta(hours=3)
++
++    validate_transaction_lifecycle(list(reversed(events)))
++    result = reconcile_payment_lifecycle(list(reversed(events)))
++
++    assert result["outcome"] == "SETTLED"
++    assert result["event_count"] == 7
++    assert result["amount"] == "125.50"
++
++
++def test_default_behaviour_without_delay_is_unchanged(transaction):
++    authorization = authorize_transaction(transaction)
++    capture = capture_transaction(transaction, authorization)
++    clearing = clear_capture(capture)
++    settlement = settle_clearing(clearing)
++
++    assert ts(capture) - ts(authorization) == timedelta(milliseconds=1)
++    assert ts(clearing) - ts(capture) == timedelta(milliseconds=1)
++    assert ts(settlement) - ts(clearing) == timedelta(milliseconds=1)
++
++
++def test_negative_or_non_timedelta_delay_is_rejected(transaction):
++    authorization = authorize_transaction(transaction)
++    capture = capture_transaction(transaction, authorization)
++    clearing = clear_capture(capture)
++
++    with pytest.raises(ValueError, match="cannot be negative"):
++        capture_transaction(
++            transaction, authorization, delay=timedelta(seconds=-1)
++        )
++
++    with pytest.raises(ValueError, match="cannot be negative"):
++        clear_capture(capture, delay=timedelta(seconds=-1))
++
++    with pytest.raises(ValueError, match="cannot be negative"):
++        settle_clearing(clearing, delay=timedelta(seconds=-1))
++
++    with pytest.raises(ValueError, match="must be a timedelta"):
++        capture_transaction(transaction, authorization, delay=5)
++
++    with pytest.raises(ValueError, match="must be a timedelta"):
++        clear_capture(capture, delay=5)
++
++    with pytest.raises(ValueError, match="must be a timedelta"):
++        settle_clearing(clearing, delay=5)
+diff --git a/tests/contracts/test_pre_authorization_events.py b/tests/contracts/test_pre_authorization_events.py
+new file mode 100644
+index 0000000..a443ea3
+--- /dev/null
++++ b/tests/contracts/test_pre_authorization_events.py
+@@ -0,0 +1,191 @@
++"""Lifecycle support for events that precede the authorization decision.
++
++These tests use hand-built authentication events. The authentication engine
++itself is implemented in a later step; here we only verify that the lifecycle,
++reconciliation and authorization code can carry such events correctly.
++"""
++from copy import deepcopy
++
++import pytest
++
++from simulation.authorization.engine import authorize_transaction
++from simulation.capture.engine import capture_transaction
++from simulation.clearing.engine import clear_capture
++from simulation.settlement.engine import settle_clearing
++from simulation.transactions.lifecycle import validate_transaction_lifecycle
++from simulation.transactions.reconciliation import (
++    reconcile_payment_lifecycle,
++)
++
++
++@pytest.fixture
++def transaction():
++    return {
++        "transaction_id": "txn-preauth-001",
++        "issuer_id": "iss-001",
++        "amount_minor": 12550,
++        "currency_code": "USD",
++        "currency_exponent": 2,
++        "is_cross_border": False,
++        "transaction_status": "PENDING_AUTHORIZATION",
++        "transaction_timestamp": "2026-12-19T10:00:00+00:00",
++    }
++
++
++def auth_event(transaction, sequence, event_type, timestamp):
++    return {
++        "event_id": f"evt-{transaction['transaction_id']}-{sequence}",
++        "transaction_id": transaction["transaction_id"],
++        "correlation_id": f"corr-{transaction['transaction_id']}",
++        "event_type": event_type,
++        "event_timestamp": timestamp,
++        "event_sequence": sequence,
++        "schema_version": "1.0",
++        "source_system": "authentication_service",
++        "payload": {"authentication_id": f"authn-{transaction['transaction_id']}"},
++    }
++
++
++def challenge_events(transaction, outcome="AUTHENTICATION_SUCCEEDED"):
++    return [
++        auth_event(
++            transaction, 1, "AUTHENTICATION_CHALLENGE_REQUESTED",
++            "2026-12-19T10:00:00.001000+00:00",
++        ),
++        auth_event(
++            transaction, 2, outcome,
++            "2026-12-19T10:00:00.002000+00:00",
++        ),
++    ]
++
++
++def test_authorization_follows_pre_authorization_events(transaction):
++    pre = challenge_events(transaction)
++
++    authorization = authorize_transaction(
++        transaction, pre_authorization_events=pre
++    )
++
++    assert authorization["event_sequence"] == 3
++    assert authorization["event_timestamp"] > pre[-1]["event_timestamp"]
++    assert authorization["event_type"] == "AUTHORIZATION_APPROVED"
++
++
++def test_authorization_without_pre_events_is_unchanged(transaction):
++    assert authorize_transaction(transaction)["event_sequence"] == 1
++    assert (
++        authorize_transaction(transaction, pre_authorization_events=[])[
++            "event_sequence"
++        ]
++        == 1
++    )
++
++
++def test_challenged_payment_completes_full_lifecycle(transaction):
++    pre = challenge_events(transaction)
++    authorization = authorize_transaction(
++        transaction, pre_authorization_events=pre
++    )
++    capture = capture_transaction(transaction, authorization)
++    clearing = clear_capture(capture)
++    settlement = settle_clearing(clearing)
++
++    events = [*pre, authorization, capture, clearing, settlement]
++
++    validate_transaction_lifecycle(events)
++    result = reconcile_payment_lifecycle(events)
++
++    assert result["outcome"] == "SETTLED"
++    assert result["event_count"] == 6
++    assert result["amount"] == "125.50"
++    assert [e["event_sequence"] for e in events] == [1, 2, 3, 4, 5, 6]
++
++
++def test_challenged_payment_handles_out_of_order_events(transaction):
++    pre = challenge_events(transaction)
++    authorization = authorize_transaction(
++        transaction, pre_authorization_events=pre
++    )
++    capture = capture_transaction(transaction, authorization)
++    clearing = clear_capture(capture)
++    settlement = settle_clearing(clearing)
++
++    events = list(reversed([*pre, authorization, capture, clearing, settlement]))
++
++    validate_transaction_lifecycle(events)
++    assert reconcile_payment_lifecycle(events)["outcome"] == "SETTLED"
++
++
++def test_failed_challenge_followed_by_decline(transaction):
++    pre = challenge_events(transaction, "AUTHENTICATION_FAILED")
++    transaction["amount_minor"] = 6_000_000  # above issuer limit
++
++    authorization = authorize_transaction(
++        transaction, pre_authorization_events=pre
++    )
++
++    assert authorization["event_type"] == "AUTHORIZATION_DECLINED"
++
++    events = [*pre, authorization]
++    validate_transaction_lifecycle(events)
++
++    result = reconcile_payment_lifecycle(events)
++    assert result["outcome"] == "DECLINED"
++    assert result["event_count"] == 3
++
++
++def test_pre_authorization_event_after_authorization_is_rejected(transaction):
++    authorization = authorize_transaction(transaction)
++    late_challenge = auth_event(
++        transaction, 2, "AUTHENTICATION_SUCCEEDED",
++        "2026-12-19T10:00:01+00:00",
++    )
++
++    with pytest.raises(ValueError, match="cannot follow the authorization"):
++        validate_transaction_lifecycle([authorization, late_challenge])
++
++
++def test_pre_authorization_events_alone_are_rejected(transaction):
++    with pytest.raises(ValueError, match="must start with authorization"):
++        validate_transaction_lifecycle(challenge_events(transaction))
++
++
++def test_decline_cannot_have_subsequent_events_after_challenge(transaction):
++    pre = challenge_events(transaction, "AUTHENTICATION_FAILED")
++    transaction["amount_minor"] = 6_000_000
++    declined = authorize_transaction(
++        transaction, pre_authorization_events=pre
++    )
++
++    approved_tx = {**transaction, "amount_minor": 12550}
++    approved = authorize_transaction(approved_tx)
++    capture = deepcopy(capture_transaction(approved_tx, approved))
++    capture["event_sequence"] = 4
++
++    with pytest.raises(ValueError, match="Invalid transition"):
++        validate_transaction_lifecycle([*pre, declined, capture])
++
++
++def test_authorization_rejects_non_pre_authorization_events(transaction):
++    authorization = authorize_transaction(transaction)
++
++    with pytest.raises(ValueError, match="Only pre-authorization events"):
++        authorize_transaction(
++            transaction, pre_authorization_events=[authorization]
++        )
++
++
++def test_authorization_rejects_events_from_another_transaction(transaction):
++    pre = challenge_events(transaction)
++    pre[0]["transaction_id"] = "txn-other"
++
++    with pytest.raises(ValueError, match="another transaction"):
++        authorize_transaction(transaction, pre_authorization_events=pre)
++
++
++def test_authorization_rejects_non_contiguous_pre_event_sequences(transaction):
++    pre = challenge_events(transaction)
++    pre[1]["event_sequence"] = 5
++
++    with pytest.raises(ValueError, match="start at 1"):
++        authorize_transaction(transaction, pre_authorization_events=pre)

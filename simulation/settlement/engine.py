@@ -145,9 +145,14 @@ def _validate_clearing(clearing_event: dict) -> dict:
     }
 
 
-def settle_clearings(clearing_events: list[dict]) -> list[dict]:
+def settle_clearings(
+    clearing_events: list[dict],
+    delay: timedelta = timedelta(0),
+) -> list[dict]:
     """
     Create one SETTLEMENT_COMPLETED event for each accepted clearing.
+
+    ``delay`` is the time between the last clearing and settlement.
 
     All clearing events must belong to the same transaction.
     Their sequence numbers must be contiguous and supplied in order.
@@ -156,6 +161,12 @@ def settle_clearings(clearing_events: list[dict]) -> list[dict]:
         raise ValueError(
             "clearing_events must be a non-empty list."
         )
+
+    if not isinstance(delay, timedelta):
+        raise ValueError("delay must be a timedelta.")
+
+    if delay < timedelta(0):
+        raise ValueError("delay cannot be negative.")
 
     clearings = [
         _validate_clearing(event)
@@ -246,7 +257,7 @@ def settle_clearings(clearing_events: list[dict]) -> list[dict]:
         )
 
         settlement_timestamp = (
-            last_timestamp + timedelta(milliseconds=index)
+            last_timestamp + delay + timedelta(milliseconds=index)
         )
 
         formatted_timestamp = _format_timestamp(
@@ -277,8 +288,11 @@ def settle_clearings(clearing_events: list[dict]) -> list[dict]:
     return settlement_events
 
 
-def settle_clearing(clearing_event: dict) -> dict:
+def settle_clearing(
+    clearing_event: dict,
+    delay: timedelta = timedelta(0),
+) -> dict:
     """
     Backward-compatible API for settling a single clearing event.
     """
-    return settle_clearings([clearing_event])[0]
+    return settle_clearings([clearing_event], delay=delay)[0]

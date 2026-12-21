@@ -221,3 +221,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- GPNIP project-specific ---
+# Generated simulation output (never commit generated datasets)
+data/
+output/
+*.jsonl
+*.parquet
+
+# Terraform / Databricks local state and credentials
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+.databricks/

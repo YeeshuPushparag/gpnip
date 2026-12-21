@@ -153,9 +153,14 @@ def _validate_capture(capture_event: dict) -> dict:
     }
 
 
-def clear_captures(capture_events: list[dict]) -> list[dict]:
+def clear_captures(
+    capture_events: list[dict],
+    delay: timedelta = timedelta(0),
+) -> list[dict]:
     """
     Create one CLEARING_ACCEPTED event for each completed capture.
+
+    ``delay`` is the time between the last capture and clearing.
 
     All captures must belong to the same transaction and authorization.
     Capture events must be supplied in contiguous event-sequence order.
@@ -164,6 +169,12 @@ def clear_captures(capture_events: list[dict]) -> list[dict]:
         raise ValueError(
             "capture_events must be a non-empty list."
         )
+
+    if not isinstance(delay, timedelta):
+        raise ValueError("delay must be a timedelta.")
+
+    if delay < timedelta(0):
+        raise ValueError("delay cannot be negative.")
 
     captures = [
         _validate_capture(event)
@@ -259,7 +270,7 @@ def clear_captures(capture_events: list[dict]) -> list[dict]:
         )
 
         clearing_timestamp = (
-            last_timestamp + timedelta(milliseconds=index)
+            last_timestamp + delay + timedelta(milliseconds=index)
         )
 
         clearing_events.append(
@@ -287,6 +298,9 @@ def clear_captures(capture_events: list[dict]) -> list[dict]:
     return clearing_events
 
 
-def clear_capture(capture_event: dict) -> dict:
+def clear_capture(
+    capture_event: dict,
+    delay: timedelta = timedelta(0),
+) -> dict:
     """Backward-compatible single-capture clearing API."""
-    return clear_captures([capture_event])[0]
+    return clear_captures([capture_event], delay=delay)[0]

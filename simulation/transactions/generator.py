@@ -29,9 +29,23 @@ def generate_transactions(
     terminals: list[dict],
     seed: int = 42,
     as_of: datetime | None = None,
+    domestic_merchant_probability: float = 0.92,
 ) -> list[dict]:
+    """
+    Generate synthetic purchase transactions, ordered by time.
+
+    Customers mostly shop in their own country
+    (``domestic_merchant_probability``), so cross-border activity is the
+    exception rather than the norm. Transaction IDs are assigned in
+    chronological order.
+    """
 
     validate_count(count)
+
+    if not 0.0 <= domestic_merchant_probability <= 1.0:
+        raise ValueError(
+            "domestic_merchant_probability must be between 0 and 1."
+        )
 
     if count == 0:
         return []
@@ -107,9 +121,16 @@ def generate_transactions(
     if not eligible_merchants:
         raise ValueError("No eligible merchants with active terminals.")
 
-    transactions = []
+    merchants_by_country = {}
 
-    for index in range(1, count + 1):
+    for merchant in eligible_merchants:
+        merchants_by_country.setdefault(
+            merchant["country_code"], []
+        ).append(merchant)
+
+    timed_transactions = []
+
+    for _ in range(count):
 
         customer = rng.choice(eligible_customers)
 
@@ -117,7 +138,17 @@ def generate_transactions(
             active_cards_by_customer[customer["customer_id"]]
         )
 
-        merchant = rng.choice(eligible_merchants)
+        domestic_merchants = merchants_by_country.get(
+            customer["country_code"]
+        )
+
+        if (
+            domestic_merchants
+            and rng.random() < domestic_merchant_probability
+        ):
+            merchant = rng.choice(domestic_merchants)
+        else:
+            merchant = rng.choice(eligible_merchants)
 
         terminal = rng.choice(
             active_terminals_by_merchant[merchant["merchant_id"]]
@@ -135,11 +166,14 @@ def generate_transactions(
             tzinfo=timezone.utc,
         )
 
-        transactions.append({
-            "transaction_id": f"txn-{index:012d}",
+        timed_transactions.append((transaction_timestamp, {
             "customer_id": customer["customer_id"],
             "card_id": card["card_id"],
             "merchant_id": merchant["merchant_id"],
+            "merchant_category_code": merchant[
+                "merchant_category_code"
+            ],
+            "merchant_category": merchant["merchant_category"],
             "terminal_id": terminal["terminal_id"],
             "issuer_id": card["issuer_id"],
             "acquirer_id": merchant["acquirer_id"],
@@ -161,6 +195,17 @@ def generate_transactions(
             "transaction_timestamp": (
                 transaction_timestamp.isoformat()
             ),
+        }))
+
+    # Chronological order (stable for equal timestamps); IDs follow time.
+    timed_transactions.sort(key=lambda item: item[0])
+
+    transactions = []
+
+    for index, (_, fields) in enumerate(timed_transactions, start=1):
+        transactions.append({
+            "transaction_id": f"txn-{index:012d}",
+            **fields,
         })
 
     return transactions

@@ -2,6 +2,8 @@
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
+from simulation.transactions.event_types import PRE_AUTHORIZATION_TYPES
+
 
 def _parse_timestamp(value: str, field_name: str) -> datetime:
     if not isinstance(value, str):
@@ -149,7 +151,10 @@ def _validate_reference(
     return value
 
 
-def _reconcile_declined(ordered: list[dict]) -> dict:
+def _reconcile_declined(
+    ordered: list[dict],
+    total_event_count: int | None = None,
+) -> dict:
     if len(ordered) != 1:
         raise ValueError(
             "A declined transaction cannot contain subsequent events."
@@ -179,7 +184,11 @@ def _reconcile_declined(ordered: list[dict]) -> dict:
         "transaction_id": ordered[0]["transaction_id"],
         "correlation_id": ordered[0]["correlation_id"],
         "outcome": "DECLINED",
-        "event_count": 1,
+        "event_count": (
+            total_event_count
+            if total_event_count is not None
+            else 1
+        ),
         "amount": str(amount),
         "currency": currency,
         "reconciled": True,
@@ -248,7 +257,28 @@ def reconcile_payment_lifecycle(events: list[dict]) -> dict:
                 "exactly one clearing and one settlement."
             )
 
-    ordered = _validate_sequence_and_timestamps(events)
+    all_ordered = _validate_sequence_and_timestamps(events)
+
+    # Pre-authorization events (for example authentication challenges)
+    # precede the authorization decision. They are validated for identity,
+    # sequence and timestamps above; financial reconciliation starts at
+    # the authorization.
+    pre_authorization_count = 0
+
+    while (
+        pre_authorization_count < len(all_ordered)
+        and all_ordered[pre_authorization_count].get("event_type")
+        in PRE_AUTHORIZATION_TYPES
+    ):
+        pre_authorization_count += 1
+
+    ordered = all_ordered[pre_authorization_count:]
+
+    if not ordered:
+        raise ValueError(
+            "Invalid payment lifecycle event sequence: "
+            "no authorization decision found."
+        )
 
     event_types = [
         event.get("event_type")
@@ -257,7 +287,7 @@ def reconcile_payment_lifecycle(events: list[dict]) -> dict:
 
     # Declined authorization is terminal.
     if event_types[0] == "AUTHORIZATION_DECLINED":
-        return _reconcile_declined(ordered)
+        return _reconcile_declined(ordered, len(all_ordered))
 
     if event_types[0] != "AUTHORIZATION_APPROVED":
         raise ValueError(
@@ -566,7 +596,7 @@ def reconcile_payment_lifecycle(events: list[dict]) -> dict:
         "transaction_id": authorization["transaction_id"],
         "correlation_id": authorization["correlation_id"],
         "outcome": "SETTLED",
-        "event_count": len(ordered),
+        "event_count": len(all_ordered),
         "amount": str(total_settled),
         "currency": authorization_currency,
         "reconciled": True,

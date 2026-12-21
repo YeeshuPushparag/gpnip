@@ -1,13 +1,32 @@
 
 import random
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
 from simulation.entities.generation import create_faker, validate_count
 from simulation.entities.reference_data import GEOGRAPHIES
 
 
-def generate_customers(count: int, seed: int = 42) -> list[dict]:
+def generate_customers(
+    count: int,
+    seed: int = 42,
+    as_of: datetime | None = None,
+) -> list[dict]:
+    """
+    Generate synthetic customers.
+
+    ``as_of`` is the reference time for account creation dates. Pass a fixed,
+    timezone-aware value for fully reproducible output; it defaults to now.
+    """
     validate_count(count)
+
+    if as_of is None:
+        as_of = datetime.now(timezone.utc)
+
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError("as_of must be a timezone-aware datetime.")
+
+    as_of = as_of.astimezone(timezone.utc)
+    start_date = as_of - timedelta(days=5 * 365)
 
     rng = random.Random(seed)
     fake = create_faker(seed)
@@ -18,8 +37,8 @@ def generate_customers(count: int, seed: int = 42) -> list[dict]:
         geography = rng.choice(GEOGRAPHIES)
 
         created_at = fake.date_time_between(
-            start_date="-5y",
-            end_date="now",
+            start_date=start_date,
+            end_date=as_of,
             tzinfo=timezone.utc,
         )
 
