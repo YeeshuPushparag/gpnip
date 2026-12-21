@@ -3,6 +3,8 @@ from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import NAMESPACE_URL, uuid5
 
+from simulation.reversals.engine import reversed_amount_for_authorization
+
 
 def _parse_timestamp(value: str) -> datetime:
     if not isinstance(value, str):
@@ -50,9 +52,13 @@ def capture_transaction(
     capture_amount_minor: int | None = None,
     previous_capture_events: list[dict] | None = None,
     delay: timedelta = timedelta(0),
+    reversal_events: list[dict] | None = None,
 ) -> dict:
     """
     Capture part or all of an approved transaction.
+
+    ``reversal_events`` are reversals already made against this authorization.
+    Their amount has been released and can no longer be captured.
 
     ``delay`` is the time between the previous event (the authorization, or
     the previous capture) and this capture. It defaults to none, which keeps
@@ -222,7 +228,16 @@ def capture_transaction(
     if previous_timestamps and previous_timestamps != sorted(previous_timestamps):
         raise ValueError("Previous capture timestamps must increase.")
 
-    remaining_amount = authorized_amount - previous_amount
+    remaining_amount = (
+        authorized_amount
+        - previous_amount
+        - reversed_amount_for_authorization(
+            reversal_events,
+            transaction["transaction_id"],
+            authorization_id,
+            currency_code,
+        )
+    )
 
     if remaining_amount <= 0:
         raise ValueError("Authorization has no remaining amount to capture.")

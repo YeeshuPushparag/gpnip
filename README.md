@@ -17,7 +17,8 @@ or stored.
 | Authorization, capture, clearing, settlement engines | Done (multi-capture supported) |
 | Lifecycle validation and reconciliation | Done |
 | Refunds (own transaction, partial and multiple, failures) | Done |
-| Reversals, disputes, chargebacks, fraud detection | In progress |
+| Reversals (own transaction, partial and multiple, capture-aware) | Done |
+| Disputes, chargebacks, fraud detection | In progress |
 | Risk-based authentication (OTP / 3-D Secure simulation) | Planned |
 | Kafka producers, AWS, Airflow, Databricks | Planned |
 

@@ -12,7 +12,9 @@
     { "$ref": "#/$defs/SETTLEMENT_COMPLETED" },
     { "$ref": "#/$defs/REFUND_REQUESTED" },
     { "$ref": "#/$defs/REFUND_COMPLETED" },
-    { "$ref": "#/$defs/REFUND_FAILED" }
+    { "$ref": "#/$defs/REFUND_FAILED" },
+    { "$ref": "#/$defs/REVERSAL_REQUESTED" },
+    { "$ref": "#/$defs/REVERSAL_COMPLETED" }
   ],
   "$defs": {
     "baseEvent": {
@@ -354,6 +356,88 @@
                     "refund_status": { "const": "FAILED" }
                   },
                   "required": ["failure_reason"]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "reversalPayload": {
+      "type": "object",
+      "required": [
+        "reversal_id",
+        "original_transaction_id",
+        "authorization_id",
+        "reversal_amount",
+        "currency_code",
+        "reversal_status",
+        "reversal_reason"
+      ],
+      "properties": {
+        "reversal_id": { "type": "string", "minLength": 1 },
+        "original_transaction_id": { "type": "string", "minLength": 1 },
+        "authorization_id": { "type": "string", "minLength": 1 },
+        "reversal_amount": {
+          "$ref": "#/$defs/amount"
+        },
+        "currency_code": {
+          "$ref": "#/$defs/currency"
+        },
+        "reversal_status": {
+          "type": "string",
+          "enum": ["REQUESTED", "COMPLETED"]
+        },
+        "reversal_reason": {
+          "type": "string",
+          "enum": [
+            "CUSTOMER_CANCELLED",
+            "MERCHANT_CANCELLED",
+            "ORDER_PARTIALLY_FULFILLED",
+            "PROCESSING_ERROR",
+            "TIMEOUT"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "REVERSAL_REQUESTED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "REVERSAL_REQUESTED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/reversalPayload" },
+                {
+                  "properties": {
+                    "reversal_status": { "const": "REQUESTED" }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "REVERSAL_COMPLETED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "REVERSAL_COMPLETED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/reversalPayload" },
+                {
+                  "properties": {
+                    "reversal_status": { "const": "COMPLETED" }
+                  }
                 }
               ]
             }

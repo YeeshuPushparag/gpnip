@@ -6,12 +6,18 @@ from simulation.transactions.event_types import (
     AUTHORIZATION_TYPES,
     PRE_AUTHORIZATION_TYPES,
     REFUND_TYPES,
+    REVERSAL_TYPES,
 )
 
 REFUND_STATUS_BY_EVENT_TYPE = {
     "REFUND_REQUESTED": "REQUESTED",
     "REFUND_COMPLETED": "COMPLETED",
     "REFUND_FAILED": "FAILED",
+}
+
+REVERSAL_STATUS_BY_EVENT_TYPE = {
+    "REVERSAL_REQUESTED": "REQUESTED",
+    "REVERSAL_COMPLETED": "COMPLETED",
 }
 
 
@@ -23,9 +29,11 @@ def validate_transaction_lifecycle(events: list[dict]) -> None:
         Optional pre-authorization events (for example authentication
         challenges) that precede the authorization decision.
         Refund transactions: REFUND_REQUESTED followed by at most one
-        REFUND_COMPLETED or REFUND_FAILED. A refund is its own transaction;
-        its link to the original payment is checked by
-        simulation.refunds.engine.reconcile_refunds.
+        REFUND_COMPLETED or REFUND_FAILED. Reversal transactions:
+        REVERSAL_REQUESTED followed by at most one REVERSAL_COMPLETED.
+        Refunds and reversals are their own transactions; their link to the
+        original payment is checked by reconcile_refunds and
+        reconcile_reversals.
         One authorization per transaction.
         Multiple captures per authorization.
         One clearing per capture.
@@ -101,10 +109,18 @@ def _validate_transaction(
         _validate_refund_transaction(transaction_id, ordered_events)
         return
 
-    if any(event_type in REFUND_TYPES for event_type in event_types):
+    if event_types[0] in REVERSAL_TYPES:
+        _validate_reversal_transaction(transaction_id, ordered_events)
+        return
+
+    if any(
+        event_type in REFUND_TYPES or event_type in REVERSAL_TYPES
+        for event_type in event_types
+    ):
         raise ValueError(
             f"Invalid transition for transaction {transaction_id}: "
-            "refund events cannot be part of a payment lifecycle."
+            "refund and reversal events cannot be part of a payment "
+            "lifecycle."
         )
 
     # Pre-authorization events (if any) must come first.
@@ -170,72 +186,116 @@ def _validate_transaction(
     _validate_references(transaction_id, lifecycle_events)
 
 
-def _validate_refund_transaction(
+def _validate_linked_transaction(
     transaction_id: str,
     ordered_events: list[dict],
+    *,
+    label: str,
+    id_field: str,
+    status_field: str,
+    status_by_event_type: dict[str, str],
+    valid_type_sequences: list[list[str]],
 ) -> None:
-    """Validate the events of one refund transaction (already sequenced)."""
+    """
+    Validate a transaction that links back to an original payment.
+
+    Refunds and reversals share this shape: a request followed by an optional
+    outcome, with the link to the original payment in the payload.
+    """
+    title = label.capitalize()
     event_types = [event["event_type"] for event in ordered_events]
 
-    if event_types not in (
-        ["REFUND_REQUESTED"],
-        ["REFUND_REQUESTED", "REFUND_COMPLETED"],
-        ["REFUND_REQUESTED", "REFUND_FAILED"],
-    ):
+    if event_types not in valid_type_sequences:
         raise ValueError(
-            f"Invalid refund lifecycle for transaction {transaction_id}: "
-            "expected REFUND_REQUESTED followed by at most one "
-            "REFUND_COMPLETED or REFUND_FAILED."
+            f"Invalid {label} lifecycle for transaction {transaction_id}: "
+            f"unexpected event order {event_types}."
         )
 
     if [event["event_sequence"] for event in ordered_events] != list(
         range(1, len(ordered_events) + 1)
     ):
         raise ValueError(
-            f"Invalid refund lifecycle for transaction {transaction_id}: "
+            f"Invalid {label} lifecycle for transaction {transaction_id}: "
             "event sequences must start at 1 and be contiguous."
         )
 
-    refund_ids = set()
+    linked_ids = set()
 
     for event in ordered_events:
         payload = event["payload"]
 
-        refund_id = payload.get("refund_id")
+        linked_id = payload.get(id_field)
 
-        if not isinstance(refund_id, str) or not refund_id:
+        if not isinstance(linked_id, str) or not linked_id:
             raise ValueError(
-                f"Missing refund ID for transaction {transaction_id}."
+                f"Missing {label} ID for transaction {transaction_id}."
             )
 
-        refund_ids.add(refund_id)
+        linked_ids.add(linked_id)
 
         original_id = payload.get("original_transaction_id")
 
         if not isinstance(original_id, str) or not original_id:
             raise ValueError(
-                f"Missing original transaction for refund {transaction_id}."
+                f"Missing original transaction for {label} {transaction_id}."
             )
 
         if original_id == transaction_id:
             raise ValueError(
-                f"Refund {transaction_id} cannot reference itself "
+                f"{title} {transaction_id} cannot reference itself "
                 "as the original transaction."
             )
 
-        expected_status = REFUND_STATUS_BY_EVENT_TYPE[event["event_type"]]
-
-        if payload.get("refund_status") != expected_status:
+        if payload.get(status_field) != status_by_event_type[
+            event["event_type"]
+        ]:
             raise ValueError(
-                f"Refund status does not match event type for "
+                f"{title} status does not match event type for "
                 f"transaction {transaction_id}."
             )
 
-    if len(refund_ids) != 1:
+    if len(linked_ids) != 1:
         raise ValueError(
-            f"All events of refund transaction {transaction_id} "
-            "must share one refund_id."
+            f"All events of {label} transaction {transaction_id} "
+            f"must share one {id_field}."
         )
+
+
+def _validate_refund_transaction(
+    transaction_id: str,
+    ordered_events: list[dict],
+) -> None:
+    _validate_linked_transaction(
+        transaction_id,
+        ordered_events,
+        label="refund",
+        id_field="refund_id",
+        status_field="refund_status",
+        status_by_event_type=REFUND_STATUS_BY_EVENT_TYPE,
+        valid_type_sequences=[
+            ["REFUND_REQUESTED"],
+            ["REFUND_REQUESTED", "REFUND_COMPLETED"],
+            ["REFUND_REQUESTED", "REFUND_FAILED"],
+        ],
+    )
+
+
+def _validate_reversal_transaction(
+    transaction_id: str,
+    ordered_events: list[dict],
+) -> None:
+    _validate_linked_transaction(
+        transaction_id,
+        ordered_events,
+        label="reversal",
+        id_field="reversal_id",
+        status_field="reversal_status",
+        status_by_event_type=REVERSAL_STATUS_BY_EVENT_TYPE,
+        valid_type_sequences=[
+            ["REVERSAL_REQUESTED"],
+            ["REVERSAL_REQUESTED", "REVERSAL_COMPLETED"],
+        ],
+    )
 
 
 def _validate_references(

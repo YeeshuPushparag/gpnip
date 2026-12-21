@@ -86,6 +86,28 @@ A refund is `REFUND_REQUESTED` (sequence 1), then at most one `REFUND_COMPLETED`
 or `REFUND_FAILED` (sequence 2). Refunds in aggregate cannot exceed the captured
 amount; failed refunds do not count against it.
 
+### Reversal
+
+Event types: `REVERSAL_REQUESTED`, `REVERSAL_COMPLETED`
+(`schema_version` 1.1). A reversal releases part or all of an authorization
+that was not captured. Like a refund it is its own transaction: it has its own
+`transaction_id`, shares the original payment's `correlation_id`, and references
+the original through `original_transaction_id`.
+
+| Field | Data Type | Required |
+|---|---|---|
+| reversal_id | STRING | Yes |
+| original_transaction_id | STRING | Yes |
+| authorization_id | STRING | Yes |
+| reversal_amount | DECIMAL | Yes |
+| currency_code | STRING | Yes |
+| reversal_status | STRING (`REQUESTED`, `COMPLETED`) | Yes |
+| reversal_reason | STRING (`CUSTOMER_CANCELLED`, `MERCHANT_CANCELLED`, `ORDER_PARTIALLY_FULFILLED`, `PROCESSING_ERROR`, `TIMEOUT`) | Yes |
+
+A reversal is `REVERSAL_REQUESTED` (sequence 1), then at most one
+`REVERSAL_COMPLETED` (sequence 2). Captured plus reversed amounts cannot exceed
+the authorized amount; a requested reversal already holds its amount.
+
 ### Dispute
 
 | Field | Data Type | Required |

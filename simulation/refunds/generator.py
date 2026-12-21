@@ -13,20 +13,12 @@ from simulation.refunds.engine import (
     create_refund,
     get_refundable_amount_minor,
 )
+from simulation.transactions.common import validate_probability
 from simulation.transactions.timing import (
     DEFAULT_TIMING,
     LifecycleTiming,
     sample_delay,
 )
-
-
-def _validate_probability(name: str, value: float) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not 0.0 <= value <= 1.0
-    ):
-        raise ValueError(f"{name} must be between 0 and 1.")
 
 
 def _is_refundable(events: list[dict]) -> bool:
@@ -70,7 +62,7 @@ def generate_refunds(
         ("second_refund_probability", second_refund_probability),
         ("failure_probability", failure_probability),
     ):
-        _validate_probability(name, value)
+        validate_probability(name, value)
 
     if not isinstance(payments, list):
         raise ValueError("payments must be a list of event lists.")

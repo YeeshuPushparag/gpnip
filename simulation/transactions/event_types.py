@@ -21,6 +21,11 @@ shares the original payment's ``correlation_id`` and references the original
 through ``original_transaction_id`` in its payload:
 
     REFUND_REQUESTED -> REFUND_COMPLETED | REFUND_FAILED
+
+Reversals are separate transactions too. A reversal releases the uncaptured part
+of an authorization (a refund, by contrast, returns money that was captured):
+
+    REVERSAL_REQUESTED -> REVERSAL_COMPLETED
 """
 
 AUTHORIZATION_TYPES = frozenset({
@@ -47,6 +52,11 @@ REFUND_TYPES = frozenset({
     "REFUND_FAILED",
 })
 
+REVERSAL_TYPES = frozenset({
+    "REVERSAL_REQUESTED",
+    "REVERSAL_COMPLETED",
+})
+
 # Events that make up one payment (purchase) lifecycle.
 PAYMENT_LIFECYCLE_TYPES = (
     PRE_AUTHORIZATION_TYPES
@@ -54,4 +64,6 @@ PAYMENT_LIFECYCLE_TYPES = (
     | POST_AUTHORIZATION_TYPES
 )
 
-ALLOWED_EVENT_TYPES = PAYMENT_LIFECYCLE_TYPES | REFUND_TYPES
+ALLOWED_EVENT_TYPES = (
+    PAYMENT_LIFECYCLE_TYPES | REFUND_TYPES | REVERSAL_TYPES
+)

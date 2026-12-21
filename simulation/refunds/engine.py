@@ -18,14 +18,18 @@ A refund is not a reversal: a refund returns money from an already captured
 payment, while a reversal releases an authorization.
 """
 from datetime import datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
-from simulation.transactions.event_types import (
-    AUTHORIZATION_TYPES,
-    PAYMENT_LIFECYCLE_TYPES,
-    REFUND_TYPES,
+from simulation.transactions.common import (
+    exponent_of as _exponent_of,
+    format_amount as _format_amount,
+    parse_amount as _parse_amount,
+    parse_timestamp as _parse_timestamp,
+    validate_delay as _validate_delay,
 )
+from simulation.transactions.event_types import REFUND_TYPES
+from simulation.transactions.payment_summary import summarize_payment
 
 REFUND_SCHEMA_VERSION = "1.1"
 REFUND_SOURCE_SYSTEM = "refund_service"
@@ -46,173 +50,19 @@ _ONE_MILLISECOND = timedelta(milliseconds=1)
 
 
 # --------------------------------------------------------------------------
-# Parsing helpers
-# --------------------------------------------------------------------------
-
-def _parse_timestamp(value, field_name: str) -> datetime:
-    if not isinstance(value, str):
-        raise ValueError(f"{field_name} must be an ISO 8601 string.")
-
-    try:
-        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError(
-            f"{field_name} must be a valid ISO 8601 timestamp."
-        ) from exc
-
-    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
-        raise ValueError(f"{field_name} must include a timezone.")
-
-    return timestamp
-
-
-def _parse_amount(value, field_name: str) -> Decimal:
-    try:
-        amount = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be a valid decimal amount."
-        ) from exc
-
-    if not amount.is_finite() or amount <= 0:
-        raise ValueError(f"{field_name} must be positive.")
-
-    return amount
-
-
-def _validate_currency(value, field_name: str) -> str:
-    if (
-        not isinstance(value, str)
-        or len(value) != 3
-        or not value.isalpha()
-        or value != value.upper()
-    ):
-        raise ValueError(f"{field_name} must be a valid currency code.")
-
-    return value
-
-
-def _exponent_of(amount_text: str) -> int:
-    """Number of decimal places an amount string was formatted with."""
-    exponent = Decimal(str(amount_text)).as_tuple().exponent
-    return max(0, -int(exponent))
-
-
-def _format_amount(amount: Decimal, exponent: int) -> str:
-    return f"{amount:.{exponent}f}"
-
-
-def _validate_delay(value, name: str) -> None:
-    if not isinstance(value, timedelta):
-        raise ValueError(f"{name} must be a timedelta.")
-
-    if value < timedelta(0):
-        raise ValueError(f"{name} cannot be negative.")
-
-
-# --------------------------------------------------------------------------
 # Original payment
 # --------------------------------------------------------------------------
 
 def _summarize_original(original_events) -> dict:
-    """Validate the original payment's events and summarise what is refundable."""
-    if not isinstance(original_events, list) or not original_events:
-        raise ValueError("original_events must be a non-empty list.")
+    """Validate the original payment's events; it must have been captured."""
+    summary = summarize_payment(original_events)
 
-    for event in original_events:
-        if not isinstance(event, dict):
-            raise ValueError("Every original event must be an event object.")
-
-        if event.get("event_type") not in PAYMENT_LIFECYCLE_TYPES:
-            raise ValueError(
-                "original_events must be payment lifecycle events."
-            )
-
-        if not isinstance(event.get("payload"), dict):
-            raise ValueError("Every original event needs an object payload.")
-
-    transaction_ids = {e.get("transaction_id") for e in original_events}
-    correlation_ids = {e.get("correlation_id") for e in original_events}
-
-    if len(transaction_ids) != 1 or None in transaction_ids:
-        raise ValueError(
-            "All original events must belong to the same transaction."
-        )
-
-    if len(correlation_ids) != 1 or None in correlation_ids:
-        raise ValueError(
-            "All original events must share the same correlation_id."
-        )
-
-    authorizations = [
-        e for e in original_events
-        if e["event_type"] in AUTHORIZATION_TYPES
-    ]
-
-    if len(authorizations) != 1:
-        raise ValueError(
-            "Original transaction must have exactly one authorization."
-        )
-
-    authorization = authorizations[0]
-
-    if authorization["event_type"] != "AUTHORIZATION_APPROVED":
-        raise ValueError("Only approved transactions can be refunded.")
-
-    auth_payload = authorization["payload"]
-    authorization_id = auth_payload.get("authorization_id")
-    currency = _validate_currency(
-        auth_payload.get("currency_code"), "currency_code"
-    )
-    exponent = _exponent_of(auth_payload.get("requested_amount"))
-
-    captures = [
-        e for e in original_events
-        if e["event_type"] == "CAPTURE_COMPLETED"
-    ]
-
-    if not captures:
+    if summary["first_capture_timestamp"] is None:
         raise ValueError(
             "Original transaction has no completed capture to refund."
         )
 
-    captured = Decimal("0")
-    capture_timestamps = []
-
-    for capture in captures:
-        payload = capture["payload"]
-
-        if payload.get("authorization_id") != authorization_id:
-            raise ValueError(
-                "Capture references the wrong authorization."
-            )
-
-        if payload.get("currency_code") != currency:
-            raise ValueError(
-                "Capture and authorization currencies do not match."
-            )
-
-        captured += _parse_amount(
-            payload.get("capture_amount"), "capture_amount"
-        )
-        capture_timestamps.append(
-            _parse_timestamp(capture.get("event_timestamp"), "event_timestamp")
-        )
-
-    last_timestamp = max(
-        _parse_timestamp(e.get("event_timestamp"), "event_timestamp")
-        for e in original_events
-    )
-
-    return {
-        "transaction_id": next(iter(transaction_ids)),
-        "correlation_id": next(iter(correlation_ids)),
-        "currency": currency,
-        "exponent": exponent,
-        "captured": captured,
-        "first_capture_timestamp": min(capture_timestamps),
-        "last_timestamp": last_timestamp,
-    }
+    return summary
 
 
 # --------------------------------------------------------------------------
