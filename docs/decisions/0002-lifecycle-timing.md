@@ -26,5 +26,5 @@ late-arriving and out-of-order events, and time-based reconciliation.
 
 - Callers opt in to realistic timing by passing sampled delays to the engines.
 - A later simulation driver will do this for whole batches.
-- Pre-authorization events (authentication) will get their own short delay
-  range when the authentication engine is built.
+- Pre-authorization events (authentication) have their own short `authentication`
+  delay range (5 to 90 seconds), added with the authentication engine (ADR 0008).

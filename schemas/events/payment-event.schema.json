@@ -20,7 +20,11 @@
     { "$ref": "#/$defs/CHARGEBACK_INITIATED" },
     { "$ref": "#/$defs/CHARGEBACK_COMPLETED" },
     { "$ref": "#/$defs/CHARGEBACK_REVERSED" },
-    { "$ref": "#/$defs/FRAUD_SIGNAL_RAISED" }
+    { "$ref": "#/$defs/FRAUD_SIGNAL_RAISED" },
+    { "$ref": "#/$defs/AUTHENTICATION_CHALLENGE_REQUESTED" },
+    { "$ref": "#/$defs/AUTHENTICATION_SUCCEEDED" },
+    { "$ref": "#/$defs/AUTHENTICATION_FAILED" },
+    { "$ref": "#/$defs/AUTHENTICATION_EXPIRED" }
   ],
   "$defs": {
     "baseEvent": {
@@ -647,6 +651,121 @@
             "event_type": { "const": "FRAUD_SIGNAL_RAISED" },
             "schema_version": { "const": "1.1" },
             "payload": { "$ref": "#/$defs/fraudSignalPayload" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "authenticationPayload": {
+      "type": "object",
+      "required": [
+        "authentication_id",
+        "challenge_method",
+        "authentication_status",
+        "risk_score",
+        "risk_level"
+      ],
+      "properties": {
+        "authentication_id": { "type": "string", "minLength": 1 },
+        "challenge_method": {
+          "type": "string",
+          "enum": ["SMS_OTP", "APP_PUSH", "BIOMETRIC"]
+        },
+        "authentication_status": {
+          "type": "string",
+          "enum": ["PENDING", "SUCCEEDED", "FAILED", "EXPIRED"]
+        },
+        "risk_score": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "risk_level": {
+          "type": "string",
+          "enum": ["LOW", "MEDIUM", "HIGH"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AUTHENTICATION_CHALLENGE_REQUESTED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "AUTHENTICATION_CHALLENGE_REQUESTED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/authenticationPayload" },
+                {
+                  "properties": {
+                    "authentication_status": { "const": "PENDING" }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "AUTHENTICATION_SUCCEEDED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "AUTHENTICATION_SUCCEEDED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/authenticationPayload" },
+                {
+                  "properties": {
+                    "authentication_status": { "const": "SUCCEEDED" }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "AUTHENTICATION_FAILED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "AUTHENTICATION_FAILED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/authenticationPayload" },
+                {
+                  "properties": {
+                    "authentication_status": { "const": "FAILED" }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "AUTHENTICATION_EXPIRED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "AUTHENTICATION_EXPIRED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/authenticationPayload" },
+                {
+                  "properties": {
+                    "authentication_status": { "const": "EXPIRED" }
+                  }
+                }
+              ]
+            }
           }
         }
       ],

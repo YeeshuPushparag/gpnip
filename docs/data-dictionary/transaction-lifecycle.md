@@ -42,7 +42,27 @@ Authorization Decision
 
 These occur before the authorization decision and take the first event sequence
 numbers. A successful authentication does not guarantee approval; the authorization
-decision is separate. See `docs/decisions/0001-event-evolution.md`.
+decision is separate. See `docs/decisions/0001-event-evolution.md` and
+`docs/decisions/0008-risk-based-authentication.md`.
+
+A challenge is always a request followed by exactly one outcome:
+
+```
+AUTHENTICATION_CHALLENGE_REQUESTED -> AUTHENTICATION_SUCCEEDED
+                                   -> AUTHENTICATION_FAILED
+                                   -> AUTHENTICATION_EXPIRED
+```
+
+Payments that need no challenge carry no authentication events and keep
+authorization at sequence 1. Payload (`schema_version` 1.1), identical on all four
+events apart from `authentication_status`:
+
+| Field | Meaning |
+|---|---|
+| `authentication_id` | `authn-<transaction_id>` |
+| `challenge_method` | `SMS_OTP`, `APP_PUSH` or `BIOMETRIC` (simulated; no code is ever generated) |
+| `authentication_status` | `PENDING`, `SUCCEEDED`, `FAILED` or `EXPIRED`, matching the event type |
+| `risk_score`, `risk_level` | The fraud engine's assessment that led to the decision |
 
 ### Authorization
 - AUTHORIZATION_REQUESTED

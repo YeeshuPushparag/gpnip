@@ -38,7 +38,7 @@ engine needs a fraud risk score as one of its inputs.
   recall per scenario, and per fraud case (a case is detected when any of its
   transactions is flagged).
 - Signals are not an authorization input in this step. The authentication engine
-  will read the assessment's score later.
+  reads the assessment's score (ADR 0008).
 
 ## Measured behaviour
 

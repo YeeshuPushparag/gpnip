@@ -16,6 +16,7 @@ from simulation.transactions.event_types import (
     PRE_AUTHORIZATION_TYPES,
     REFUND_TYPES,
     REVERSAL_TYPES,
+    VALID_AUTHENTICATION_SEQUENCES,
 )
 
 REFUND_STATUS_BY_EVENT_TYPE = {
@@ -147,6 +148,15 @@ def _validate_transaction(
         and event_types[pre_authorization_count] in PRE_AUTHORIZATION_TYPES
     ):
         pre_authorization_count += 1
+
+    if pre_authorization_count and (
+        event_types[:pre_authorization_count]
+        not in VALID_AUTHENTICATION_SEQUENCES
+    ):
+        raise ValueError(
+            f"Invalid authentication sequence for transaction "
+            f"{transaction_id}: {event_types[:pre_authorization_count]}"
+        )
 
     if (
         pre_authorization_count >= len(event_types)

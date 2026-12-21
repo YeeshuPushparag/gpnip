@@ -35,7 +35,7 @@ challenges happen *before* the issuer's authorization decision.
 
 - Event types listed in the registry but not yet in `payment-event.schema.json`
   (the authentication events) have no payload contract yet. The contract is added
-  with the authentication engine.
+  with the authentication engine (see ADR 0008).
 - Refunds and disputes still need an explicit decision on whether they use their
   own `transaction_id` (sharing the original's `correlation_id`) or extend the
   original lifecycle. That decision is recorded in a later ADR.

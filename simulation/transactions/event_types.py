@@ -33,6 +33,10 @@ payment and may end in a chargeback (see simulation/disputes/states.py):
     DISPUTE_OPENED -> [DISPUTE_UPDATED] -> CHARGEBACK_INITIATED
         -> CHARGEBACK_COMPLETED | CHARGEBACK_REVERSED
 
+Authentication is a pre-authorization challenge: a request, then exactly one
+outcome (see ``VALID_AUTHENTICATION_SEQUENCES``). Payments that need no challenge
+carry no authentication events at all.
+
 A fraud signal is a single event, raised by the fraud engine after the
 authorization decision, for a payment that scored MEDIUM or HIGH risk:
 
@@ -50,6 +54,12 @@ PRE_AUTHORIZATION_TYPES = frozenset({
     "AUTHENTICATION_FAILED",
     "AUTHENTICATION_EXPIRED",
 })
+
+VALID_AUTHENTICATION_SEQUENCES = [
+    ["AUTHENTICATION_CHALLENGE_REQUESTED", "AUTHENTICATION_SUCCEEDED"],
+    ["AUTHENTICATION_CHALLENGE_REQUESTED", "AUTHENTICATION_FAILED"],
+    ["AUTHENTICATION_CHALLENGE_REQUESTED", "AUTHENTICATION_EXPIRED"],
+]
 
 POST_AUTHORIZATION_TYPES = frozenset({
     "CAPTURE_COMPLETED",
