@@ -34,3 +34,10 @@ therefore be trained from the event stream, and checked against this dataset.
 1. Every transaction has exactly one label.
 2. All transactions of a fraud case share one card.
 3. Labels never appear in a payment, refund, reversal or dispute event.
+
+## Grading a detector
+
+`evaluate_detector(assessments, labels)` (`simulation/fraud/evaluation.py`)
+compares a detector's risk levels with these labels and reports precision,
+recall, F1 and false-positive rate, plus recall per scenario and per fraud case.
+Labels are used only to grade, never to score.

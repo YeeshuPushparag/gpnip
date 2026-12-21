@@ -23,6 +23,7 @@ STAGES = (
     "dispute_review",
     "chargeback",
     "chargeback_resolution",
+    "fraud_analysis",
 )
 
 DelayRange = tuple[timedelta, timedelta]
@@ -67,6 +68,11 @@ class LifecycleTiming:
         timedelta(days=14),
         timedelta(days=45),
     )
+    # Time between the authorization decision and the fraud signal.
+    fraud_analysis_delay: DelayRange = (
+        timedelta(seconds=1),
+        timedelta(minutes=5),
+    )
 
     def __post_init__(self) -> None:
         _validate_range("capture_delay", self.capture_delay)
@@ -80,6 +86,7 @@ class LifecycleTiming:
         _validate_range(
             "chargeback_resolution_delay", self.chargeback_resolution_delay
         )
+        _validate_range("fraud_analysis_delay", self.fraud_analysis_delay)
 
     def range_for(self, stage: str) -> DelayRange:
         if stage not in STAGES:
@@ -100,6 +107,7 @@ NO_DELAY_TIMING = LifecycleTiming(
     dispute_review_delay=(timedelta(0), timedelta(0)),
     chargeback_delay=(timedelta(0), timedelta(0)),
     chargeback_resolution_delay=(timedelta(0), timedelta(0)),
+    fraud_analysis_delay=(timedelta(0), timedelta(0)),
 )
 
 

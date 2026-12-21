@@ -32,6 +32,11 @@ payment and may end in a chargeback (see simulation/disputes/states.py):
 
     DISPUTE_OPENED -> [DISPUTE_UPDATED] -> CHARGEBACK_INITIATED
         -> CHARGEBACK_COMPLETED | CHARGEBACK_REVERSED
+
+A fraud signal is a single event, raised by the fraud engine after the
+authorization decision, for a payment that scored MEDIUM or HIGH risk:
+
+    FRAUD_SIGNAL_RAISED
 """
 
 AUTHORIZATION_TYPES = frozenset({
@@ -71,6 +76,10 @@ DISPUTE_TYPES = frozenset({
     "CHARGEBACK_REVERSED",
 })
 
+FRAUD_SIGNAL_TYPES = frozenset({
+    "FRAUD_SIGNAL_RAISED",
+})
+
 # Events that make up one payment (purchase) lifecycle.
 PAYMENT_LIFECYCLE_TYPES = (
     PRE_AUTHORIZATION_TYPES
@@ -78,6 +87,8 @@ PAYMENT_LIFECYCLE_TYPES = (
     | POST_AUTHORIZATION_TYPES
 )
 
-LINKED_TRANSACTION_TYPES = REFUND_TYPES | REVERSAL_TYPES | DISPUTE_TYPES
+LINKED_TRANSACTION_TYPES = (
+    REFUND_TYPES | REVERSAL_TYPES | DISPUTE_TYPES | FRAUD_SIGNAL_TYPES
+)
 
 ALLOWED_EVENT_TYPES = PAYMENT_LIFECYCLE_TYPES | LINKED_TRANSACTION_TYPES

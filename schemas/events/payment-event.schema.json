@@ -19,7 +19,8 @@
     { "$ref": "#/$defs/DISPUTE_UPDATED" },
     { "$ref": "#/$defs/CHARGEBACK_INITIATED" },
     { "$ref": "#/$defs/CHARGEBACK_COMPLETED" },
-    { "$ref": "#/$defs/CHARGEBACK_REVERSED" }
+    { "$ref": "#/$defs/CHARGEBACK_REVERSED" },
+    { "$ref": "#/$defs/FRAUD_SIGNAL_RAISED" }
   ],
   "$defs": {
     "baseEvent": {
@@ -606,6 +607,46 @@
                 { "required": ["chargeback_id"] }
               ]
             }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "fraudSignalPayload": {
+      "type": "object",
+      "required": [
+        "signal_id",
+        "original_transaction_id",
+        "risk_score",
+        "risk_level",
+        "rules_triggered",
+        "model_version"
+      ],
+      "properties": {
+        "signal_id": { "type": "string", "minLength": 1 },
+        "original_transaction_id": { "type": "string", "minLength": 1 },
+        "risk_score": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "risk_level": {
+          "type": "string",
+          "enum": ["MEDIUM", "HIGH"]
+        },
+        "rules_triggered": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Z][A-Z_]*$" },
+          "uniqueItems": true
+        },
+        "model_version": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "FRAUD_SIGNAL_RAISED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "FRAUD_SIGNAL_RAISED" },
+            "schema_version": { "const": "1.1" },
+            "payload": { "$ref": "#/$defs/fraudSignalPayload" }
           }
         }
       ],

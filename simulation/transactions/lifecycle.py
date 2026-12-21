@@ -11,6 +11,7 @@ from simulation.transactions.event_types import (
     ALLOWED_EVENT_TYPES,
     AUTHORIZATION_TYPES,
     DISPUTE_TYPES,
+    FRAUD_SIGNAL_TYPES,
     LINKED_TRANSACTION_TYPES,
     PRE_AUTHORIZATION_TYPES,
     REFUND_TYPES,
@@ -125,6 +126,10 @@ def _validate_transaction(
         _validate_dispute_transaction(transaction_id, ordered_events)
         return
 
+    if event_types[0] in FRAUD_SIGNAL_TYPES:
+        _validate_fraud_signal_transaction(transaction_id, ordered_events)
+        return
+
     if any(
         event_type in LINKED_TRANSACTION_TYPES for event_type in event_types
     ):
@@ -203,15 +208,16 @@ def _validate_linked_transaction(
     *,
     label: str,
     id_field: str,
-    status_field: str,
-    status_by_event_type: dict[str, str],
+    status_field: str | None,
+    status_by_event_type: dict[str, str] | None,
     valid_type_sequences: list[list[str]],
 ) -> None:
     """
     Validate a transaction that links back to an original payment.
 
-    Refunds and reversals share this shape: a request followed by an optional
-    outcome, with the link to the original payment in the payload.
+    Refunds, reversals, disputes and fraud signals share this shape: a short
+    run of events, with the link to the original payment in the payload.
+    ``status_field`` is None for events that carry no status.
     """
     title = label.capitalize()
     event_types = [event["event_type"] for event in ordered_events]
@@ -257,16 +263,17 @@ def _validate_linked_transaction(
                 "as the original transaction."
             )
 
-        allowed_statuses = status_by_event_type[event["event_type"]]
+        if status_field is not None:
+            allowed_statuses = status_by_event_type[event["event_type"]]
 
-        if isinstance(allowed_statuses, str):
-            allowed_statuses = {allowed_statuses}
+            if isinstance(allowed_statuses, str):
+                allowed_statuses = {allowed_statuses}
 
-        if payload.get(status_field) not in allowed_statuses:
-            raise ValueError(
-                f"{title} status does not match event type for "
-                f"transaction {transaction_id}."
-            )
+            if payload.get(status_field) not in allowed_statuses:
+                raise ValueError(
+                    f"{title} status does not match event type for "
+                    f"transaction {transaction_id}."
+                )
 
     if len(linked_ids) != 1:
         raise ValueError(
@@ -309,6 +316,21 @@ def _validate_reversal_transaction(
             ["REVERSAL_REQUESTED"],
             ["REVERSAL_REQUESTED", "REVERSAL_COMPLETED"],
         ],
+    )
+
+
+def _validate_fraud_signal_transaction(
+    transaction_id: str,
+    ordered_events: list[dict],
+) -> None:
+    _validate_linked_transaction(
+        transaction_id,
+        ordered_events,
+        label="fraud signal",
+        id_field="signal_id",
+        status_field=None,
+        status_by_event_type=None,
+        valid_type_sequences=[["FRAUD_SIGNAL_RAISED"]],
     )
 
 

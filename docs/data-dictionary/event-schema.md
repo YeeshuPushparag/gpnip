@@ -141,6 +141,28 @@ amount. A dispute holds its amount until it is withdrawn or its chargeback is
 reversed (the merchant wins). Disputes must open after the first capture and
 within 120 days of the last one.
 
+### Fraud signal
+
+Event type: `FRAUD_SIGNAL_RAISED` (`schema_version` 1.1). Raised by the fraud
+engine after the authorization decision for a payment scored MEDIUM or HIGH
+risk. Like a refund, it is its own transaction: it has its own `transaction_id`
+(`fraud-signal-<original>`), shares the payment's `correlation_id`, and
+references the payment through `original_transaction_id`.
+
+| Field | Data Type | Required |
+|---|---|---|
+| signal_id | STRING | Yes |
+| original_transaction_id | STRING | Yes |
+| risk_score | INTEGER (0 to 100) | Yes |
+| risk_level | STRING (`MEDIUM`, `HIGH`) | Yes |
+| rules_triggered | ARRAY of STRING (unique rule names such as `HIGH_VELOCITY`) | Yes |
+| model_version | STRING | Yes |
+
+A signal is a single event (sequence 1) and follows the authorization decision
+of the payment it concerns. It never carries ground-truth fraud labels; those are
+a separate dataset (see `fraud-labels.md`). The score is analytical, not an
+authorization decision.
+
 ## 4. Serialization Standards
 
 - Event transport format: JSON.
