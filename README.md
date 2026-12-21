@@ -19,7 +19,8 @@ or stored.
 | Refunds (own transaction, partial and multiple, failures) | Done |
 | Reversals (own transaction, partial and multiple, capture-aware) | Done |
 | Disputes and chargebacks (state machine, refund-aware, in-flight cases) | Done |
-| Fraud detection | In progress |
+| Fraud scenarios and ground-truth labels | Done |
+| Fraud detection (features, scoring, signals) | In progress |
 | Risk-based authentication (OTP / 3-D Secure simulation) | Planned |
 | Kafka producers, AWS, Airflow, Databricks | Planned |
 

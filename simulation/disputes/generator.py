@@ -48,6 +48,8 @@ def generate_disputes(
     review_probability: float = 0.5,
     withdraw_probability: float = 0.15,
     merchant_win_probability: float = 0.3,
+    fraud_transaction_ids: set[str] | None = None,
+    fraud_dispute_probability: float = 0.6,
     refund_events: list[dict] | None = None,
     as_of: datetime | None = None,
     timing: LifecycleTiming = DEFAULT_TIMING,
@@ -68,6 +70,14 @@ def generate_disputes(
         Chance that a dispute is withdrawn instead of becoming a chargeback.
     merchant_win_probability:
         Chance that a chargeback is reversed in the merchant's favour.
+    fraud_transaction_ids:
+        Ids of fraudulent payments (from ``inject_fraud`` labels). Cardholders
+        notice and dispute these far more often: they are disputed with
+        ``fraud_dispute_probability``, always for the full disputable amount
+        and always with reason FRAUD. This is how fraud ground truth reaches
+        the event stream, as in a real network.
+    fraud_dispute_probability:
+        Chance that a fraudulent payment is disputed.
     refund_events:
         Refunds already made, so refunded money is not disputed as well.
     as_of:
@@ -83,6 +93,7 @@ def generate_disputes(
         ("review_probability", review_probability),
         ("withdraw_probability", withdraw_probability),
         ("merchant_win_probability", merchant_win_probability),
+        ("fraud_dispute_probability", fraud_dispute_probability),
     ):
         validate_probability(name, value)
 
@@ -93,6 +104,12 @@ def generate_disputes(
         not isinstance(as_of, datetime) or as_of.tzinfo is None
     ):
         raise ValueError("as_of must be a timezone-aware datetime.")
+
+    if fraud_transaction_ids is None:
+        fraud_transaction_ids = set()
+
+    if not isinstance(fraud_transaction_ids, (set, frozenset)):
+        raise ValueError("fraud_transaction_ids must be a set of ids.")
 
     refunds_by_payment: dict[str, list[dict]] = {}
 
@@ -132,8 +149,11 @@ def generate_disputes(
             continue
 
         rng = random.Random(f"{seed}:{transaction_id}:dispute-plan")
+        is_fraud = transaction_id in fraud_transaction_ids
 
-        if rng.random() >= dispute_probability:
+        if rng.random() >= (
+            fraud_dispute_probability if is_fraud else dispute_probability
+        ):
             continue
 
         reason = rng.choices(_REASONS, weights=_REASON_WEIGHTS, k=1)[0]
@@ -143,6 +163,10 @@ def generate_disputes(
             if disputable_minor > 1 and rng.random() < partial_probability
             else disputable_minor
         )
+
+        if is_fraud:
+            reason = "FRAUD"
+            amount_minor = disputable_minor
 
         reviewed = rng.random() < review_probability
         withdrawn = rng.random() < withdraw_probability

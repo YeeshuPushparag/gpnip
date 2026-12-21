@@ -21,6 +21,45 @@ CATEGORY_AMOUNT_RANGES = {
 }
 
 
+def build_transaction_record(
+    customer_id: str,
+    card: dict,
+    merchant: dict,
+    terminal: dict,
+    amount_minor: int,
+    timestamp: datetime,
+) -> dict:
+    """
+    Build one purchase transaction (without its ``transaction_id``).
+
+    Shared by the transaction generator and the fraud scenario injector so
+    every transaction has exactly the same shape.
+    """
+    return {
+        "customer_id": customer_id,
+        "card_id": card["card_id"],
+        "merchant_id": merchant["merchant_id"],
+        "merchant_category_code": merchant["merchant_category_code"],
+        "merchant_category": merchant["merchant_category"],
+        "terminal_id": terminal["terminal_id"],
+        "issuer_id": card["issuer_id"],
+        "acquirer_id": merchant["acquirer_id"],
+        "gateway_id": merchant["gateway_id"],
+        "amount_minor": amount_minor,
+        "currency_code": merchant["currency_code"],
+        "currency_exponent": 2,
+        "transaction_type": "PURCHASE",
+        "channel": terminal["terminal_type"],
+        "merchant_country_code": merchant["country_code"],
+        "card_issuing_country_code": card["issuing_country_code"],
+        "is_cross_border": (
+            merchant["country_code"] != card["issuing_country_code"]
+        ),
+        "transaction_status": "PENDING_AUTHORIZATION",
+        "transaction_timestamp": timestamp.isoformat(),
+    }
+
+
 def generate_transactions(
     count: int,
     customers: list[dict],
@@ -166,36 +205,17 @@ def generate_transactions(
             tzinfo=timezone.utc,
         )
 
-        timed_transactions.append((transaction_timestamp, {
-            "customer_id": customer["customer_id"],
-            "card_id": card["card_id"],
-            "merchant_id": merchant["merchant_id"],
-            "merchant_category_code": merchant[
-                "merchant_category_code"
-            ],
-            "merchant_category": merchant["merchant_category"],
-            "terminal_id": terminal["terminal_id"],
-            "issuer_id": card["issuer_id"],
-            "acquirer_id": merchant["acquirer_id"],
-            "gateway_id": merchant["gateway_id"],
-            "amount_minor": amount_minor,
-            "currency_code": merchant["currency_code"],
-            "currency_exponent": 2,
-            "transaction_type": "PURCHASE",
-            "channel": terminal["terminal_type"],
-            "merchant_country_code": merchant["country_code"],
-            "card_issuing_country_code": card[
-                "issuing_country_code"
-            ],
-            "is_cross_border": (
-                merchant["country_code"]
-                != card["issuing_country_code"]
+        timed_transactions.append((
+            transaction_timestamp,
+            build_transaction_record(
+                customer["customer_id"],
+                card,
+                merchant,
+                terminal,
+                amount_minor,
+                transaction_timestamp,
             ),
-            "transaction_status": "PENDING_AUTHORIZATION",
-            "transaction_timestamp": (
-                transaction_timestamp.isoformat()
-            ),
-        }))
+        ))
 
     # Chronological order (stable for equal timestamps); IDs follow time.
     timed_transactions.sort(key=lambda item: item[0])
