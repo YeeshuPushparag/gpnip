@@ -13,7 +13,7 @@ import random
 from dataclasses import dataclass
 from datetime import timedelta
 
-STAGES = ("capture", "clearing", "settlement")
+STAGES = ("capture", "clearing", "settlement", "refund")
 
 DelayRange = tuple[timedelta, timedelta]
 
@@ -42,11 +42,14 @@ class LifecycleTiming:
     capture_delay: DelayRange = (timedelta(minutes=1), timedelta(hours=6))
     clearing_delay: DelayRange = (timedelta(hours=4), timedelta(hours=36))
     settlement_delay: DelayRange = (timedelta(days=1), timedelta(days=3))
+    # Time between the last event of the original payment and a refund.
+    refund_delay: DelayRange = (timedelta(days=1), timedelta(days=30))
 
     def __post_init__(self) -> None:
         _validate_range("capture_delay", self.capture_delay)
         _validate_range("clearing_delay", self.clearing_delay)
         _validate_range("settlement_delay", self.settlement_delay)
+        _validate_range("refund_delay", self.refund_delay)
 
     def range_for(self, stage: str) -> DelayRange:
         if stage not in STAGES:
@@ -61,6 +64,7 @@ NO_DELAY_TIMING = LifecycleTiming(
     capture_delay=(timedelta(0), timedelta(0)),
     clearing_delay=(timedelta(0), timedelta(0)),
     settlement_delay=(timedelta(0), timedelta(0)),
+    refund_delay=(timedelta(0), timedelta(0)),
 )
 
 
@@ -91,7 +95,7 @@ def sample_lifecycle_delays(
     seed: int = 0,
     timing: LifecycleTiming = DEFAULT_TIMING,
 ) -> dict[str, timedelta]:
-    """Return the delay before capture, clearing and settlement."""
+    """Return the delay before capture, clearing, settlement and refund."""
     return {
         stage: sample_delay(transaction_id, stage, seed, timing)
         for stage in STAGES

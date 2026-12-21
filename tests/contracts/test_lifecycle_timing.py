@@ -96,7 +96,7 @@ def test_invalid_timing_configuration_is_rejected():
 
 def test_unknown_stage_and_empty_id_are_rejected():
     with pytest.raises(ValueError, match="Unknown lifecycle stage"):
-        sample_delay("txn-1", "refund")
+        sample_delay("txn-1", "chargeback")
 
     with pytest.raises(ValueError, match="non-empty"):
         sample_delay("", "capture")

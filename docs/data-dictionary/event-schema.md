@@ -68,13 +68,23 @@ The payload structure depends on event_type.
 
 ### Refund
 
+Event types: `REFUND_REQUESTED`, `REFUND_COMPLETED`, `REFUND_FAILED`
+(`schema_version` 1.1). A refund is its own transaction: it has its own
+`transaction_id`, shares the original payment's `correlation_id`, and references
+the original through `original_transaction_id`.
+
 | Field | Data Type | Required |
 |---|---|---|
 | refund_id | STRING | Yes |
 | original_transaction_id | STRING | Yes |
 | refund_amount | DECIMAL | Yes |
 | currency_code | STRING | Yes |
-| refund_status | STRING | Yes |
+| refund_status | STRING (`REQUESTED`, `COMPLETED`, `FAILED`) | Yes |
+| failure_reason | STRING (`CARD_CLOSED`, `ACCOUNT_BLOCKED`, `ISSUER_UNAVAILABLE`) | Only on `REFUND_FAILED` |
+
+A refund is `REFUND_REQUESTED` (sequence 1), then at most one `REFUND_COMPLETED`
+or `REFUND_FAILED` (sequence 2). Refunds in aggregate cannot exceed the captured
+amount; failed refunds do not count against it.
 
 ### Dispute
 

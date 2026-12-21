@@ -16,7 +16,8 @@ or stored.
 | Transaction generator | Done |
 | Authorization, capture, clearing, settlement engines | Done (multi-capture supported) |
 | Lifecycle validation and reconciliation | Done |
-| Refunds, disputes, fraud detection | In progress |
+| Refunds (own transaction, partial and multiple, failures) | Done |
+| Reversals, disputes, chargebacks, fraud detection | In progress |
 | Risk-based authentication (OTP / 3-D Secure simulation) | Planned |
 | Kafka producers, AWS, Airflow, Databricks | Planned |
 

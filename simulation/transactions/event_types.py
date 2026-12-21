@@ -15,6 +15,12 @@ numbers, so the authorization decision follows them in sequence.
 
 Transactions that have no pre-authorization events are unchanged: the
 authorization decision is event_sequence 1.
+
+Refunds are separate transactions. A refund has its own ``transaction_id``,
+shares the original payment's ``correlation_id`` and references the original
+through ``original_transaction_id`` in its payload:
+
+    REFUND_REQUESTED -> REFUND_COMPLETED | REFUND_FAILED
 """
 
 AUTHORIZATION_TYPES = frozenset({
@@ -35,8 +41,17 @@ POST_AUTHORIZATION_TYPES = frozenset({
     "SETTLEMENT_COMPLETED",
 })
 
-ALLOWED_EVENT_TYPES = (
+REFUND_TYPES = frozenset({
+    "REFUND_REQUESTED",
+    "REFUND_COMPLETED",
+    "REFUND_FAILED",
+})
+
+# Events that make up one payment (purchase) lifecycle.
+PAYMENT_LIFECYCLE_TYPES = (
     PRE_AUTHORIZATION_TYPES
     | AUTHORIZATION_TYPES
     | POST_AUTHORIZATION_TYPES
 )
+
+ALLOWED_EVENT_TYPES = PAYMENT_LIFECYCLE_TYPES | REFUND_TYPES

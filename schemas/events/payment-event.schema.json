@@ -9,7 +9,10 @@
     { "$ref": "#/$defs/AUTHORIZATION_DECLINED" },
     { "$ref": "#/$defs/CAPTURE_COMPLETED" },
     { "$ref": "#/$defs/CLEARING_ACCEPTED" },
-    { "$ref": "#/$defs/SETTLEMENT_COMPLETED" }
+    { "$ref": "#/$defs/SETTLEMENT_COMPLETED" },
+    { "$ref": "#/$defs/REFUND_REQUESTED" },
+    { "$ref": "#/$defs/REFUND_COMPLETED" },
+    { "$ref": "#/$defs/REFUND_FAILED" }
   ],
   "$defs": {
     "baseEvent": {
@@ -255,6 +258,104 @@
                 }
               },
               "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "refundPayload": {
+      "type": "object",
+      "required": [
+        "refund_id",
+        "original_transaction_id",
+        "refund_amount",
+        "currency_code",
+        "refund_status"
+      ],
+      "properties": {
+        "refund_id": { "type": "string", "minLength": 1 },
+        "original_transaction_id": { "type": "string", "minLength": 1 },
+        "refund_amount": {
+          "$ref": "#/$defs/amount"
+        },
+        "currency_code": {
+          "$ref": "#/$defs/currency"
+        },
+        "refund_status": {
+          "type": "string",
+          "enum": ["REQUESTED", "COMPLETED", "FAILED"]
+        },
+        "failure_reason": {
+          "type": "string",
+          "enum": ["CARD_CLOSED", "ACCOUNT_BLOCKED", "ISSUER_UNAVAILABLE"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "REFUND_REQUESTED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "REFUND_REQUESTED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/refundPayload" },
+                {
+                  "properties": {
+                    "refund_status": { "const": "REQUESTED" }
+                  },
+                  "not": { "required": ["failure_reason"] }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "REFUND_COMPLETED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "REFUND_COMPLETED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/refundPayload" },
+                {
+                  "properties": {
+                    "refund_status": { "const": "COMPLETED" }
+                  },
+                  "not": { "required": ["failure_reason"] }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "REFUND_FAILED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "REFUND_FAILED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/refundPayload" },
+                {
+                  "properties": {
+                    "refund_status": { "const": "FAILED" }
+                  },
+                  "required": ["failure_reason"]
+                }
+              ]
             }
           }
         }
