@@ -108,16 +108,38 @@ A reversal is `REVERSAL_REQUESTED` (sequence 1), then at most one
 `REVERSAL_COMPLETED` (sequence 2). Captured plus reversed amounts cannot exceed
 the authorized amount; a requested reversal already holds its amount.
 
-### Dispute
+### Dispute and chargeback
+
+Event types: `DISPUTE_OPENED`, `DISPUTE_UPDATED`, `CHARGEBACK_INITIATED`,
+`CHARGEBACK_COMPLETED`, `CHARGEBACK_REVERSED` (`schema_version` 1.1). A dispute is
+its own transaction: it has its own `transaction_id`, shares the original
+payment's `correlation_id`, and references the original through
+`original_transaction_id`. The whole case, chargeback included, is one
+transaction.
 
 | Field | Data Type | Required |
 |---|---|---|
 | dispute_id | STRING | Yes |
 | original_transaction_id | STRING | Yes |
-| dispute_reason_code | STRING | Yes |
+| dispute_reason_code | STRING (`FRAUD`, `PRODUCT_NOT_RECEIVED`, `NOT_AS_DESCRIBED`, `DUPLICATE_PROCESSING`, `CREDIT_NOT_PROCESSED`, `INCORRECT_AMOUNT`) | Yes |
 | disputed_amount | DECIMAL | Yes |
 | currency_code | STRING | Yes |
-| dispute_status | STRING | Yes |
+| dispute_status | STRING (`OPENED`, `UNDER_REVIEW`, `WITHDRAWN`, `CHARGEBACK_INITIATED`, `CHARGEBACK_COMPLETED`, `CHARGEBACK_REVERSED`) | Yes |
+| chargeback_id | STRING | Only on chargeback events |
+
+`DISPUTE_UPDATED` carries `UNDER_REVIEW` or `WITHDRAWN`; every other event type
+carries the one status it is named after. Legal status paths:
+
+```text
+OPENED -> [UNDER_REVIEW] -> WITHDRAWN
+OPENED -> [UNDER_REVIEW] -> CHARGEBACK_INITIATED -> CHARGEBACK_COMPLETED
+                                                 -> CHARGEBACK_REVERSED
+```
+
+Active disputes plus requested or completed refunds cannot exceed the captured
+amount. A dispute holds its amount until it is withdrawn or its chargeback is
+reversed (the merchant wins). Disputes must open after the first capture and
+within 120 days of the last one.
 
 ## 4. Serialization Standards
 

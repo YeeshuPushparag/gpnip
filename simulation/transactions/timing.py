@@ -13,7 +13,17 @@ import random
 from dataclasses import dataclass
 from datetime import timedelta
 
-STAGES = ("capture", "clearing", "settlement", "refund", "reversal")
+STAGES = (
+    "capture",
+    "clearing",
+    "settlement",
+    "refund",
+    "reversal",
+    "dispute",
+    "dispute_review",
+    "chargeback",
+    "chargeback_resolution",
+)
 
 DelayRange = tuple[timedelta, timedelta]
 
@@ -46,6 +56,17 @@ class LifecycleTiming:
     refund_delay: DelayRange = (timedelta(days=1), timedelta(days=30))
     # Time between the authorization (or last capture) and a reversal.
     reversal_delay: DelayRange = (timedelta(minutes=1), timedelta(hours=48))
+    # Time between the last event of the original payment and a dispute.
+    dispute_delay: DelayRange = (timedelta(days=1), timedelta(days=60))
+    # Time between a dispute opening and its review, or review and withdrawal.
+    dispute_review_delay: DelayRange = (timedelta(days=1), timedelta(days=7))
+    # Time between the dispute (or review) and the chargeback.
+    chargeback_delay: DelayRange = (timedelta(days=2), timedelta(days=14))
+    # Time between the chargeback and its outcome.
+    chargeback_resolution_delay: DelayRange = (
+        timedelta(days=14),
+        timedelta(days=45),
+    )
 
     def __post_init__(self) -> None:
         _validate_range("capture_delay", self.capture_delay)
@@ -53,6 +74,12 @@ class LifecycleTiming:
         _validate_range("settlement_delay", self.settlement_delay)
         _validate_range("refund_delay", self.refund_delay)
         _validate_range("reversal_delay", self.reversal_delay)
+        _validate_range("dispute_delay", self.dispute_delay)
+        _validate_range("dispute_review_delay", self.dispute_review_delay)
+        _validate_range("chargeback_delay", self.chargeback_delay)
+        _validate_range(
+            "chargeback_resolution_delay", self.chargeback_resolution_delay
+        )
 
     def range_for(self, stage: str) -> DelayRange:
         if stage not in STAGES:
@@ -69,6 +96,10 @@ NO_DELAY_TIMING = LifecycleTiming(
     settlement_delay=(timedelta(0), timedelta(0)),
     refund_delay=(timedelta(0), timedelta(0)),
     reversal_delay=(timedelta(0), timedelta(0)),
+    dispute_delay=(timedelta(0), timedelta(0)),
+    dispute_review_delay=(timedelta(0), timedelta(0)),
+    chargeback_delay=(timedelta(0), timedelta(0)),
+    chargeback_resolution_delay=(timedelta(0), timedelta(0)),
 )
 
 

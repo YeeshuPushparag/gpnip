@@ -1,9 +1,17 @@
 
 from collections import defaultdict
 
+from simulation.disputes.states import (
+    CHARGEBACK_STATUSES,
+    EVENT_TYPE_BY_STATUS,
+    STATUSES_BY_EVENT_TYPE,
+    VALID_STATUS_SEQUENCES,
+)
 from simulation.transactions.event_types import (
     ALLOWED_EVENT_TYPES,
     AUTHORIZATION_TYPES,
+    DISPUTE_TYPES,
+    LINKED_TRANSACTION_TYPES,
     PRE_AUTHORIZATION_TYPES,
     REFUND_TYPES,
     REVERSAL_TYPES,
@@ -113,14 +121,17 @@ def _validate_transaction(
         _validate_reversal_transaction(transaction_id, ordered_events)
         return
 
+    if event_types[0] in DISPUTE_TYPES:
+        _validate_dispute_transaction(transaction_id, ordered_events)
+        return
+
     if any(
-        event_type in REFUND_TYPES or event_type in REVERSAL_TYPES
-        for event_type in event_types
+        event_type in LINKED_TRANSACTION_TYPES for event_type in event_types
     ):
         raise ValueError(
             f"Invalid transition for transaction {transaction_id}: "
-            "refund and reversal events cannot be part of a payment "
-            "lifecycle."
+            "refund, reversal and dispute events cannot be part of a "
+            "payment lifecycle."
         )
 
     # Pre-authorization events (if any) must come first.
@@ -246,9 +257,12 @@ def _validate_linked_transaction(
                 "as the original transaction."
             )
 
-        if payload.get(status_field) != status_by_event_type[
-            event["event_type"]
-        ]:
+        allowed_statuses = status_by_event_type[event["event_type"]]
+
+        if isinstance(allowed_statuses, str):
+            allowed_statuses = {allowed_statuses}
+
+        if payload.get(status_field) not in allowed_statuses:
             raise ValueError(
                 f"{title} status does not match event type for "
                 f"transaction {transaction_id}."
@@ -296,6 +310,54 @@ def _validate_reversal_transaction(
             ["REVERSAL_REQUESTED", "REVERSAL_COMPLETED"],
         ],
     )
+
+
+def _validate_dispute_transaction(
+    transaction_id: str,
+    ordered_events: list[dict],
+) -> None:
+    """A dispute is one transaction that moves through legal statuses."""
+    statuses = [
+        event["payload"].get("dispute_status") for event in ordered_events
+    ]
+
+    if statuses not in VALID_STATUS_SEQUENCES:
+        raise ValueError(
+            f"Invalid dispute lifecycle for transaction {transaction_id}: "
+            f"unexpected status order {statuses}."
+        )
+
+    _validate_linked_transaction(
+        transaction_id,
+        ordered_events,
+        label="dispute",
+        id_field="dispute_id",
+        status_field="dispute_status",
+        status_by_event_type=STATUSES_BY_EVENT_TYPE,
+        valid_type_sequences=[
+            [EVENT_TYPE_BY_STATUS[status] for status in sequence]
+            for sequence in VALID_STATUS_SEQUENCES
+        ],
+    )
+
+    chargeback_ids = set()
+
+    for event, status in zip(ordered_events, statuses):
+        has_chargeback_id = "chargeback_id" in event["payload"]
+
+        if (status in CHARGEBACK_STATUSES) != has_chargeback_id:
+            raise ValueError(
+                f"Dispute {transaction_id}: chargeback_id is required on "
+                "chargeback events and not allowed on dispute events."
+            )
+
+        if has_chargeback_id:
+            chargeback_ids.add(event["payload"]["chargeback_id"])
+
+    if len(chargeback_ids) > 1:
+        raise ValueError(
+            f"Dispute {transaction_id} must keep one chargeback_id."
+        )
 
 
 def _validate_references(

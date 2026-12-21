@@ -14,7 +14,12 @@
     { "$ref": "#/$defs/REFUND_COMPLETED" },
     { "$ref": "#/$defs/REFUND_FAILED" },
     { "$ref": "#/$defs/REVERSAL_REQUESTED" },
-    { "$ref": "#/$defs/REVERSAL_COMPLETED" }
+    { "$ref": "#/$defs/REVERSAL_COMPLETED" },
+    { "$ref": "#/$defs/DISPUTE_OPENED" },
+    { "$ref": "#/$defs/DISPUTE_UPDATED" },
+    { "$ref": "#/$defs/CHARGEBACK_INITIATED" },
+    { "$ref": "#/$defs/CHARGEBACK_COMPLETED" },
+    { "$ref": "#/$defs/CHARGEBACK_REVERSED" }
   ],
   "$defs": {
     "baseEvent": {
@@ -439,6 +444,166 @@
                     "reversal_status": { "const": "COMPLETED" }
                   }
                 }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "disputePayload": {
+      "type": "object",
+      "required": [
+        "dispute_id",
+        "original_transaction_id",
+        "dispute_reason_code",
+        "disputed_amount",
+        "currency_code",
+        "dispute_status"
+      ],
+      "properties": {
+        "dispute_id": { "type": "string", "minLength": 1 },
+        "original_transaction_id": { "type": "string", "minLength": 1 },
+        "dispute_reason_code": {
+          "type": "string",
+          "enum": [
+            "FRAUD",
+            "PRODUCT_NOT_RECEIVED",
+            "NOT_AS_DESCRIBED",
+            "DUPLICATE_PROCESSING",
+            "CREDIT_NOT_PROCESSED",
+            "INCORRECT_AMOUNT"
+          ]
+        },
+        "disputed_amount": {
+          "$ref": "#/$defs/amount"
+        },
+        "currency_code": {
+          "$ref": "#/$defs/currency"
+        },
+        "dispute_status": {
+          "type": "string",
+          "enum": [
+            "OPENED",
+            "UNDER_REVIEW",
+            "WITHDRAWN",
+            "CHARGEBACK_INITIATED",
+            "CHARGEBACK_COMPLETED",
+            "CHARGEBACK_REVERSED"
+          ]
+        },
+        "chargeback_id": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "DISPUTE_OPENED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "DISPUTE_OPENED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/disputePayload" },
+                {
+                  "properties": {
+                    "dispute_status": { "const": "OPENED" }
+                  }
+                },
+                { "not": { "required": ["chargeback_id"] } }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "DISPUTE_UPDATED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "DISPUTE_UPDATED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/disputePayload" },
+                {
+                  "properties": {
+                    "dispute_status": { "enum": ["UNDER_REVIEW", "WITHDRAWN"] }
+                  }
+                },
+                { "not": { "required": ["chargeback_id"] } }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "CHARGEBACK_INITIATED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "CHARGEBACK_INITIATED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/disputePayload" },
+                {
+                  "properties": {
+                    "dispute_status": { "const": "CHARGEBACK_INITIATED" }
+                  }
+                },
+                { "required": ["chargeback_id"] }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "CHARGEBACK_COMPLETED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "CHARGEBACK_COMPLETED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/disputePayload" },
+                {
+                  "properties": {
+                    "dispute_status": { "const": "CHARGEBACK_COMPLETED" }
+                  }
+                },
+                { "required": ["chargeback_id"] }
+              ]
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "CHARGEBACK_REVERSED": {
+      "allOf": [
+        { "$ref": "#/$defs/baseEvent" },
+        {
+          "properties": {
+            "event_type": { "const": "CHARGEBACK_REVERSED" },
+            "schema_version": { "const": "1.1" },
+            "payload": {
+              "allOf": [
+                { "$ref": "#/$defs/disputePayload" },
+                {
+                  "properties": {
+                    "dispute_status": { "const": "CHARGEBACK_REVERSED" }
+                  }
+                },
+                { "required": ["chargeback_id"] }
               ]
             }
           }

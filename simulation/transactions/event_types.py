@@ -26,6 +26,12 @@ Reversals are separate transactions too. A reversal releases the uncaptured part
 of an authorization (a refund, by contrast, returns money that was captured):
 
     REVERSAL_REQUESTED -> REVERSAL_COMPLETED
+
+Disputes are separate transactions as well. A dispute opens against a captured
+payment and may end in a chargeback (see simulation/disputes/states.py):
+
+    DISPUTE_OPENED -> [DISPUTE_UPDATED] -> CHARGEBACK_INITIATED
+        -> CHARGEBACK_COMPLETED | CHARGEBACK_REVERSED
 """
 
 AUTHORIZATION_TYPES = frozenset({
@@ -57,6 +63,14 @@ REVERSAL_TYPES = frozenset({
     "REVERSAL_COMPLETED",
 })
 
+DISPUTE_TYPES = frozenset({
+    "DISPUTE_OPENED",
+    "DISPUTE_UPDATED",
+    "CHARGEBACK_INITIATED",
+    "CHARGEBACK_COMPLETED",
+    "CHARGEBACK_REVERSED",
+})
+
 # Events that make up one payment (purchase) lifecycle.
 PAYMENT_LIFECYCLE_TYPES = (
     PRE_AUTHORIZATION_TYPES
@@ -64,6 +78,6 @@ PAYMENT_LIFECYCLE_TYPES = (
     | POST_AUTHORIZATION_TYPES
 )
 
-ALLOWED_EVENT_TYPES = (
-    PAYMENT_LIFECYCLE_TYPES | REFUND_TYPES | REVERSAL_TYPES
-)
+LINKED_TRANSACTION_TYPES = REFUND_TYPES | REVERSAL_TYPES | DISPUTE_TYPES
+
+ALLOWED_EVENT_TYPES = PAYMENT_LIFECYCLE_TYPES | LINKED_TRANSACTION_TYPES

@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
+from simulation.disputes.amounts import active_disputed_amount
 from simulation.transactions.common import (
     exponent_of as _exponent_of,
     format_amount as _format_amount,
@@ -241,15 +242,86 @@ def _active_refunded(groups: dict) -> Decimal:
 # Public API
 # --------------------------------------------------------------------------
 
+def refunded_amount_for_payment(
+    refund_events: list[dict] | None,
+    transaction_id: str,
+    currency_code: str,
+) -> Decimal:
+    """
+    Total amount held by refunds against one payment.
+
+    Requested and completed refunds hold their amount; failed refunds do not.
+    Each refund counts once, according to its latest event. Used by the dispute
+    engine so refunded money cannot be disputed as well.
+    """
+    if not refund_events:
+        return Decimal("0")
+
+    if not isinstance(refund_events, list):
+        raise ValueError("refund_events must be a list.")
+
+    latest: dict[str, dict] = {}
+    amounts: dict[str, Decimal] = {}
+
+    for event in refund_events:
+        if (
+            not isinstance(event, dict)
+            or event.get("event_type") not in REFUND_TYPES
+        ):
+            raise ValueError("Only refund events can be supplied.")
+
+        payload = event.get("payload")
+
+        if not isinstance(payload, dict):
+            raise ValueError("Refund payload must be an object.")
+
+        if payload.get("original_transaction_id") != transaction_id:
+            raise ValueError("Refund belongs to another transaction.")
+
+        if payload.get("currency_code") != currency_code:
+            raise ValueError("Refund currency does not match.")
+
+        refund_id = payload.get("refund_id")
+        amount = _parse_amount(payload.get("refund_amount"), "refund_amount")
+
+        if amounts.setdefault(refund_id, amount) != amount:
+            raise ValueError(
+                f"Refund {refund_id} amount changed between events."
+            )
+
+        current = latest.get(refund_id)
+
+        if current is None or event.get("event_sequence", 0) > current.get(
+            "event_sequence", 0
+        ):
+            latest[refund_id] = event
+
+    return sum(
+        (
+            amounts[refund_id]
+            for refund_id, event in latest.items()
+            if event["event_type"] != "REFUND_FAILED"
+        ),
+        Decimal("0"),
+    )
+
+
 def get_refundable_amount_minor(
     original_events: list[dict],
     previous_refund_events: list[dict] | None = None,
+    dispute_events: list[dict] | None = None,
 ) -> int:
     """Return the amount (in minor units) that can still be refunded."""
     original = _summarize_original(original_events)
     groups, _ = _group_refunds(previous_refund_events, original)
 
-    remaining = original["captured"] - _active_refunded(groups)
+    remaining = (
+        original["captured"]
+        - _active_refunded(groups)
+        - active_disputed_amount(
+            dispute_events, original["transaction_id"], original["currency"]
+        )
+    )
 
     if remaining <= 0:
         return 0
@@ -264,6 +336,7 @@ def create_refund(
     delay: timedelta = timedelta(0),
     processing_delay: timedelta = timedelta(0),
     failure_reason: str | None = None,
+    dispute_events: list[dict] | None = None,
 ) -> list[dict]:
     """
     Create one refund as two events: REFUND_REQUESTED, then the outcome.
@@ -284,6 +357,9 @@ def create_refund(
     failure_reason:
         When given, the refund fails with this reason and does not use up
         refundable amount.
+    dispute_events:
+        Disputes against this payment. Disputed money that has not been won
+        back cannot be refunded as well.
 
     The same inputs always produce the same events.
     """
@@ -301,7 +377,13 @@ def create_refund(
     )
 
     exponent = original["exponent"]
-    remaining = original["captured"] - _active_refunded(groups)
+    remaining = (
+        original["captured"]
+        - _active_refunded(groups)
+        - active_disputed_amount(
+            dispute_events, original["transaction_id"], original["currency"]
+        )
+    )
 
     if remaining <= 0:
         raise ValueError(
