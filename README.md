@@ -22,6 +22,7 @@ or stored.
 | Fraud scenarios and ground-truth labels | Done |
 | Fraud detection (rule-based scoring, signals, evaluation) | Done |
 | Risk-based authentication (OTP / 3-D Secure simulation) | Done (engine, events and authorization integration) |
+| Simulation driver (end-to-end run, JSONL dataset, reusable world) | Done |
 | Kafka producers, AWS, Airflow, Databricks | Planned |
 
 ## Repository layout
@@ -32,6 +33,23 @@ schemas/       canonical event contract (JSON Schema) and examples
 docs/          data dictionary and design decisions
 tests/         contract and integration tests
 ```
+
+## Generating a dataset
+
+```bash
+python -m simulation.run --transactions 5000 --seed 42 --out data
+python -m simulation.run --transactions 5000 --seed 43 --batch 2 \
+    --as-of 2027-01-15T00:00:00Z --out data
+```
+
+The first run creates the world (customers, cards, merchants, terminals) in
+`data/world/`; later runs reuse it and add one batch of new transactions each
+(`data/batch-001/`, `data/batch-002/`, ...). Each batch holds `events.jsonl`,
+`transactions.jsonl`, `labels.jsonl` (kept apart from the events) and
+`run_summary.json`. A run is validated before anything is written, and the same
+settings always give identical files. Output folders are git-ignored. See
+`docs/decisions/0010-simulation-driver.md` and
+`docs/data-dictionary/dataset-files.md`.
 
 ## Running the tests
 

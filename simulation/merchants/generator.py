@@ -1,6 +1,6 @@
 
 import random
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
 from simulation.entities.generation import create_faker, validate_count
 from simulation.entities.reference_data import (
@@ -11,8 +11,28 @@ from simulation.entities.reference_data import (
 )
 
 
-def generate_merchants(count: int, seed: int = 42) -> list[dict]:
+def generate_merchants(
+    count: int,
+    seed: int = 42,
+    as_of: datetime | None = None,
+) -> list[dict]:
+    """
+    Generate synthetic merchants.
+
+    ``as_of`` fixes the moment merchants' ``created_at`` is measured against
+    (they are created in the eight years before it). Without it the real clock
+    is used, so the same seed gives different dates on different days; pass it
+    whenever the output must be reproducible.
+    """
     validate_count(count)
+
+    if as_of is not None:
+        if as_of.tzinfo is None or as_of.utcoffset() is None:
+            raise ValueError("as_of must be a timezone-aware datetime.")
+
+        created_from, created_to = as_of - timedelta(days=8 * 365), as_of
+    else:
+        created_from, created_to = "-8y", "now"
 
     rng = random.Random(seed)
     fake = create_faker(seed)
@@ -26,8 +46,8 @@ def generate_merchants(count: int, seed: int = 42) -> list[dict]:
         gateway = rng.choice(PAYMENT_GATEWAYS)
 
         created_at = fake.date_time_between(
-            start_date="-8y",
-            end_date="now",
+            start_date=created_from,
+            end_date=created_to,
             tzinfo=timezone.utc,
         )
 
