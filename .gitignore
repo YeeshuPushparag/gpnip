@@ -237,4 +237,5 @@ output/
 *.tfstate
 *.tfstate.*
 *.tfvars
+backend.hcl
 .databricks/

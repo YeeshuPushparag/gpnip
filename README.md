@@ -64,6 +64,20 @@ practical. Output folders are git-ignored. See
 `docs/decisions/0011-domain-layout-and-scale.md` and
 `docs/data-dictionary/dataset-files.md`.
 
+## Uploading to S3
+
+```bash
+# one-time AWS setup: see terraform/README.md
+cd terraform && terraform apply
+cd .. && python -m simulation.upload --bucket gpnip-data-<account id> --out data
+```
+
+Only complete batches are uploaded, every file is checked against the checksum
+in its run summary first, and an object already in S3 is skipped, so the command
+is safe to repeat. Different content under an existing key is an error: batches
+are never overwritten. Use `--dry-run` to preview. See `terraform/README.md` and
+`docs/decisions/0012-s3-upload-and-aws-foundation.md`.
+
 ## Running the tests
 
 ```bash
