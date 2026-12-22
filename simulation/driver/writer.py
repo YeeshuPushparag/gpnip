@@ -1,11 +1,15 @@
 """Write a run to disk.
 
-Layout, inside ``<out>/batch-NNN/``:
+Layout, inside the output folder (it mirrors the S3 layout of the project
+specification, so uploading is a plain sync of ``historical/``):
 
-    events.jsonl        every event, in time order (what Kafka will carry)
-    transactions.jsonl  the purchase records the events were built from
-    labels.jsonl        ground-truth fraud labels, kept apart from the events
-    run_summary.json    settings, counts, rates and a checksum of events.jsonl
+    historical/<domain>/batch-NNN.jsonl   one folder per domain (see domains.py);
+                                          events in time order. Empty domains
+                                          get no file.
+    labels/batch-NNN.jsonl                ground-truth fraud labels, kept apart
+    runs/batch-NNN.json                   settings, counts, rates and a checksum
+                                          per file; written last, so its
+                                          existence means the batch is complete
 
 Output is deterministic: the same world and settings give the same bytes.
 """
@@ -16,6 +20,7 @@ from pathlib import Path
 
 from simulation.authentication.evaluation import summarize_authentication
 from simulation.driver.config import RunConfig
+from simulation.driver.domains import DOMAINS, domain_of
 from simulation.driver.validation import validate_run
 from simulation.fraud.evaluation import evaluate_detector
 
@@ -83,6 +88,7 @@ def build_summary(result: dict, config: RunConfig, validation: dict) -> dict:
         "settings": _settings(config),
         "validation": validation,
         "event_counts": dict(sorted(event_counts.items())),
+        "transaction_records": len(result["transactions"]),
         "authentication": summarize_authentication(
             result["decisions"], result["labels"]
         ),
@@ -92,24 +98,59 @@ def build_summary(result: dict, config: RunConfig, validation: dict) -> dict:
     }
 
 
-def write_run(result: dict, config: RunConfig, out_dir) -> dict:
+def write_run(
+    result: dict,
+    config: RunConfig,
+    out_dir,
+    schema_sample_rate: float = 1.0,
+) -> dict:
     """
     Validate and write one run. Nothing is written if validation fails.
-    Returns the summary (also saved as ``run_summary.json``).
+    Returns the summary (also saved as ``runs/batch-NNN.json``).
+
+    schema_sample_rate: see ``validate_run``.
     """
-    validation = validate_run(result["events"])
+    validation = validate_run(result["events"], schema_sample_rate)
 
-    directory = Path(out_dir) / f"batch-{config.batch:03d}"
-    directory.mkdir(parents=True, exist_ok=True)
+    out = Path(out_dir)
+    name = f"batch-{config.batch:03d}.jsonl"
 
-    checksum = _write(directory / "events.jsonl", result["events"])
-    _write(directory / "transactions.jsonl", result["transactions"])
-    _write(directory / "labels.jsonl", result["labels"])
+    by_domain: dict[str, list[dict]] = {domain: [] for domain in DOMAINS}
+    by_domain["transactions"] = result["transactions"]
+
+    for event in result["events"]:
+        by_domain[domain_of(event["event_type"])].append(event)
+
+    files = {}
+
+    for domain in DOMAINS:
+        records = by_domain[domain]
+
+        if not records:
+            continue
+
+        path = out / "historical" / domain / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        files[f"historical/{domain}/{name}"] = {
+            "records": len(records),
+            "sha256": _write(path, records),
+        }
+
+    labels_path = out / "labels" / name
+    labels_path.parent.mkdir(parents=True, exist_ok=True)
+
+    files[f"labels/{name}"] = {
+        "records": len(result["labels"]),
+        "sha256": _write(labels_path, result["labels"]),
+    }
 
     summary = build_summary(result, config, validation)
-    summary["events_sha256"] = checksum
+    summary["files"] = files
 
-    (directory / "run_summary.json").write_text(
+    run_path = out / "runs" / f"batch-{config.batch:03d}.json"
+    run_path.parent.mkdir(parents=True, exist_ok=True)
+    run_path.write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )

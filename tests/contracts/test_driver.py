@@ -3,10 +3,19 @@ import json
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
+from pathlib import Path
+
 import pytest
 
 from simulation.driver.config import RunConfig
 from simulation.driver.pipeline import renumber, run_pipeline
+from simulation.driver.domains import (
+    DOMAINS,
+    EVENT_DOMAINS,
+    domain_of,
+    known_event_types,
+    topic_of,
+)
 from simulation.driver.validation import validate_run
 from simulation.driver.world import (
     WorldConfig,
@@ -17,7 +26,7 @@ from simulation.driver.world import (
     world_exists,
 )
 from simulation.driver.writer import write_run
-from simulation.run import main
+from simulation.run import batch_configs, main
 from simulation.transactions.common import parse_timestamp
 
 SMALL_WORLD = WorldConfig(customers=60, cards=90, merchants=20)
@@ -313,37 +322,101 @@ def test_validation_rejects_an_orphaned_linked_transaction(result):
 
 # ---------------------------------- writer ----------------------------------
 
-def test_writer_produces_the_dataset(result, tmp_path):
+def read_lines(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_writer_produces_the_dataset_in_the_s3_layout(result, tmp_path):
     summary = write_run(result, SMALL_RUN, tmp_path)
-    batch = tmp_path / "batch-001"
 
-    for name in ("events.jsonl", "transactions.jsonl", "labels.jsonl",
-                 "run_summary.json"):
-        assert (batch / name).is_file()
+    for domain in DOMAINS:
+        assert (tmp_path / "historical" / domain / "batch-001.jsonl").is_file()
 
-    events = [json.loads(l) for l in (batch / "events.jsonl").read_text().splitlines()]
+    assert (tmp_path / "labels" / "batch-001.jsonl").is_file()
+    assert (tmp_path / "runs" / "batch-001.json").is_file()
+    assert not (tmp_path / "batch-001").exists()
 
-    assert events == result["events"]
-    assert summary["events_sha256"] == hashlib.sha256(
-        (batch / "events.jsonl").read_bytes()
-    ).hexdigest()
-
-    saved = json.loads((batch / "run_summary.json").read_text())
+    saved = json.loads((tmp_path / "runs" / "batch-001.json").read_text())
 
     assert saved == summary
     assert saved["settings"]["seed"] == 11
     assert saved["authentication"]["challenge_rate"] is not None
     assert saved["fraud_detection"]["precision"] is not None
-    assert saved["validation"]["events"] == len(events)
+
+
+def test_every_event_lands_in_exactly_one_domain_file(result, tmp_path):
+    write_run(result, SMALL_RUN, tmp_path)
+
+    written = []
+
+    for domain in EVENT_DOMAINS:
+        events = read_lines(tmp_path / "historical" / domain / "batch-001.jsonl")
+
+        assert all(domain_of(e["event_type"]) == domain for e in events)
+
+        keys = [
+            (parse_timestamp(e["event_timestamp"], "t"), e["transaction_id"],
+             e["event_sequence"])
+            for e in events
+        ]
+        assert keys == sorted(keys)
+
+        written.extend(events)
+
+    assert sorted(e["event_id"] for e in written) == sorted(
+        e["event_id"] for e in result["events"]
+    )
+
+    assert read_lines(
+        tmp_path / "historical" / "transactions" / "batch-001.jsonl"
+    ) == result["transactions"]
+
+
+def test_summary_lists_every_file_with_a_matching_checksum(result, tmp_path):
+    summary = write_run(result, SMALL_RUN, tmp_path)
+
+    assert len(summary["files"]) == len(DOMAINS) + 1
+
+    total = 0
+
+    for relative, info in summary["files"].items():
+        path = tmp_path / relative
+
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == info["sha256"]
+        assert info["records"] == len(path.read_text().splitlines())
+
+        if relative.startswith("historical/") and "transactions" not in relative:
+            total += info["records"]
+
+    assert total == len(result["events"])
+    assert summary["validation"]["events"] == len(result["events"])
 
 
 def test_labels_are_in_their_own_file(result, tmp_path):
     write_run(result, SMALL_RUN, tmp_path)
-    batch = tmp_path / "batch-001"
 
-    assert "is_fraud" not in (batch / "events.jsonl").read_text()
-    assert "is_fraud" not in (batch / "transactions.jsonl").read_text()
-    assert "is_fraud" in (batch / "labels.jsonl").read_text()
+    for domain in DOMAINS:
+        text = (tmp_path / "historical" / domain / "batch-001.jsonl").read_text()
+
+        assert "is_fraud" not in text
+        assert "fraud_scenario" not in text
+
+    assert "is_fraud" in (tmp_path / "labels" / "batch-001.jsonl").read_text()
+
+
+def test_empty_domains_get_no_file(result, tmp_path):
+    only_auth = {
+        **result,
+        "events": [
+            e for e in result["events"]
+            if e["event_type"] == "AUTHORIZATION_DECLINED"
+        ],
+    }
+
+    with pytest.raises(ValueError):
+        write_run(only_auth, SMALL_RUN, tmp_path)  # fails validation, writes nothing
+
+    assert not (tmp_path / "historical").exists()
 
 
 def test_output_is_byte_identical_between_runs(world, result, tmp_path):
@@ -352,11 +425,15 @@ def test_output_is_byte_identical_between_runs(world, result, tmp_path):
     write_run(result, SMALL_RUN, tmp_path / "a")
     write_run(again, SMALL_RUN, tmp_path / "b")
 
-    for name in ("events.jsonl", "labels.jsonl", "transactions.jsonl",
-                 "run_summary.json"):
+    files_a = sorted(p.relative_to(tmp_path / "a") for p in (tmp_path / "a").rglob("*") if p.is_file())
+    files_b = sorted(p.relative_to(tmp_path / "b") for p in (tmp_path / "b").rglob("*") if p.is_file())
+
+    assert files_a == files_b and files_a
+
+    for relative in files_a:
         assert (
-            (tmp_path / "a" / "batch-001" / name).read_bytes()
-            == (tmp_path / "b" / "batch-001" / name).read_bytes()
+            (tmp_path / "a" / relative).read_bytes()
+            == (tmp_path / "b" / relative).read_bytes()
         )
 
 
@@ -367,7 +444,98 @@ def test_an_invalid_run_writes_nothing(result, tmp_path):
     with pytest.raises(ValueError):
         write_run(broken, SMALL_RUN, tmp_path)
 
-    assert not (tmp_path / "batch-001").exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_sampled_schema_checking_is_recorded(result, tmp_path):
+    full = write_run(result, SMALL_RUN, tmp_path / "full")
+    sampled = write_run(result, SMALL_RUN, tmp_path / "sampled", 0.05)
+
+    assert full["validation"]["schema_checked"] == len(result["events"])
+    assert 0 < sampled["validation"]["schema_checked"] < len(result["events"])
+
+    # The dataset itself does not depend on how it was checked.
+    for relative, info in full["files"].items():
+        assert sampled["files"][relative] == info
+
+
+# ------------------------------- domains ----------------------------------
+
+def test_every_schema_event_type_has_a_domain():
+    schema = json.loads(
+        (Path(__file__).resolve().parents[2]
+         / "schemas" / "events" / "payment-event.schema.json").read_text()
+    )
+    event_types = {k for k in schema["$defs"] if k.isupper()}
+
+    assert event_types == known_event_types()
+
+    for event_type in event_types:
+        assert domain_of(event_type) in EVENT_DOMAINS
+
+
+def test_unknown_event_types_and_domains_are_rejected():
+    with pytest.raises(ValueError, match="No domain"):
+        domain_of("PAYMENT_TELEPORTED")
+
+    with pytest.raises(ValueError):
+        topic_of("transactions")  # a record file, not an event topic
+
+    with pytest.raises(ValueError):
+        topic_of("nonsense")
+
+
+def test_domains_match_the_specification():
+    assert DOMAINS == (
+        "transactions", "authorizations", "clearing", "settlements",
+        "refunds", "disputes", "fraud-signals",
+    )
+    assert [topic_of(d) for d in EVENT_DOMAINS] == [
+        "payment.authorizations", "payment.clearing", "payment.settlements",
+        "payment.refunds", "payment.disputes", "payment.fraud-signals",
+    ]
+    assert domain_of("AUTHENTICATION_FAILED") == "authorizations"
+    assert domain_of("CAPTURE_COMPLETED") == "clearing"
+    assert domain_of("REVERSAL_COMPLETED") == "refunds"
+    assert domain_of("CHARGEBACK_REVERSED") == "disputes"
+
+
+# ----------------------------- sampled validation ---------------------------
+
+def test_sampled_validation_still_catches_early_and_late_problems(result):
+    # Early events are always checked.
+    early = deepcopy(result["events"])
+    early[0]["payload"]["otp_code"] = "1"
+
+    with pytest.raises(ValueError, match="schema"):
+        validate_run(early, 0.01)
+
+    # Lifecycle and linkage checks are never sampled.
+    broken = [e for e in result["events"] if e["event_type"] != "CLEARING_ACCEPTED"]
+
+    with pytest.raises(ValueError):
+        validate_run(broken, 0.01)
+
+    duplicate = deepcopy(result["events"])
+    duplicate[-1]["event_id"] = duplicate[0]["event_id"]
+
+    with pytest.raises(ValueError, match="Duplicate"):
+        validate_run(duplicate, 0.01)
+
+
+def test_sampled_validation_checks_fewer_events_deterministically(result):
+    full = validate_run(result["events"])
+    sampled = validate_run(result["events"], 0.1)
+
+    assert full["schema_checked"] == len(result["events"])
+    assert sampled["schema_checked"] < full["schema_checked"]
+    assert validate_run(result["events"], 0.1) == sampled
+
+
+@pytest.mark.parametrize("rate", [0, -0.1, 1.5, True, "1"])
+def test_invalid_sample_rate(result, rate):
+    with pytest.raises(ValueError, match="schema_sample_rate"):
+        validate_run(result["events"], rate)
 
 
 # ------------------------------------ CLI -----------------------------------
@@ -383,19 +551,103 @@ def test_cli_runs_and_reuses_the_world(tmp_path, capsys):
     assert main(["--out", str(tmp_path), *ARGS, "--batch", "2", "--seed", "9"]) == 0
     assert "World reused" in capsys.readouterr().out
 
-    assert (tmp_path / "batch-001" / "events.jsonl").is_file()
-    assert (tmp_path / "batch-002" / "events.jsonl").is_file()
+    for batch in ("001", "002"):
+        assert (tmp_path / "historical" / "authorizations" / f"batch-{batch}.jsonl").is_file()
+        assert (tmp_path / "runs" / f"batch-{batch}.json").is_file()
+
     assert (tmp_path / "world" / "manifest.json").is_file()
 
 
 def test_cli_never_overwrites_a_batch(tmp_path, capsys):
     main(["--out", str(tmp_path), *ARGS])
-    before = (tmp_path / "batch-001" / "events.jsonl").read_bytes()
+    path = tmp_path / "historical" / "authorizations" / "batch-001.jsonl"
+    before = path.read_bytes()
     capsys.readouterr()
 
     assert main(["--out", str(tmp_path), *ARGS, "--seed", "99"]) == 1
     assert "already exists" in capsys.readouterr().out
-    assert (tmp_path / "batch-001" / "events.jsonl").read_bytes() == before
+    assert path.read_bytes() == before
+
+
+def test_an_unfinished_batch_can_be_rerun(tmp_path):
+    main(["--out", str(tmp_path), *ARGS])
+    (tmp_path / "runs" / "batch-001.json").unlink()  # as if it crashed before finishing
+
+    assert main(["--out", str(tmp_path), *ARGS]) == 0
+
+
+def test_cli_runs_several_batches_in_sequence(tmp_path, capsys):
+    assert main(["--out", str(tmp_path), *ARGS, "--batches", "3"]) == 0
+    out = capsys.readouterr().out
+
+    assert out.count("batch 00") == 3
+
+    summaries = [
+        json.loads((tmp_path / "runs" / f"batch-00{n}.json").read_text())
+        for n in (1, 2, 3)
+    ]
+
+    assert [s["settings"]["seed"] for s in summaries] == [42, 43, 44]
+    assert [s["settings"]["batch"] for s in summaries] == [1, 2, 3]
+
+    starts = [s["settings"]["as_of"] for s in summaries]
+
+    assert starts == sorted(starts) and len(set(starts)) == 3
+
+
+def test_batches_cover_consecutive_periods_with_distinct_ids(tmp_path):
+    main(["--out", str(tmp_path), *ARGS, "--batches", "2"])
+
+    one = read_lines(tmp_path / "historical" / "transactions" / "batch-001.jsonl")
+    two = read_lines(tmp_path / "historical" / "transactions" / "batch-002.jsonl")
+
+    assert {t["transaction_id"] for t in one}.isdisjoint(
+        {t["transaction_id"] for t in two}
+    )
+    assert max(t["transaction_timestamp"] for t in one) < min(
+        t["transaction_timestamp"] for t in two
+    )
+
+
+def test_a_batch_that_exists_stops_the_whole_command_before_any_work(tmp_path, capsys):
+    main(["--out", str(tmp_path), *ARGS, "--batch", "2"])
+    capsys.readouterr()
+
+    assert main(["--out", str(tmp_path), *ARGS, "--batch", "1", "--batches", "3"]) == 1
+    assert "batch 2 already exists" in capsys.readouterr().out
+    assert not (tmp_path / "runs" / "batch-001.json").exists()
+    assert not (tmp_path / "runs" / "batch-003.json").exists()
+
+
+def test_batch_configs_step_seed_batch_and_window():
+    base = RunConfig(transactions=10, seed=5, batch=4,
+                     as_of=datetime(2027, 1, 1, tzinfo=timezone.utc))
+
+    configs = batch_configs(base, 3)
+
+    assert [c.batch for c in configs] == [4, 5, 6]
+    assert [c.seed for c in configs] == [5, 6, 7]
+    assert configs[1].as_of - configs[0].as_of == timedelta(days=90)
+    assert batch_configs(base, 1) == [base]
+
+    for bad in (0, -1, True, 1.5):
+        with pytest.raises(ValueError):
+            batch_configs(base, bad)
+
+    with pytest.raises(ValueError, match="batch"):
+        batch_configs(RunConfig(batch=998), 5)  # would pass batch 999
+
+
+def test_cli_schema_check_modes(tmp_path):
+    assert main(["--out", str(tmp_path / "f"), *ARGS]) == 0
+    assert main(["--out", str(tmp_path / "s"), *ARGS, "--schema-check", "sample"]) == 0
+
+    full = json.loads((tmp_path / "f" / "runs" / "batch-001.json").read_text())
+    sampled = json.loads((tmp_path / "s" / "runs" / "batch-001.json").read_text())
+
+    assert full["validation"]["schema_checked"] == full["validation"]["events"]
+    assert sampled["validation"]["schema_checked"] < full["validation"]["events"]
+    assert full["files"] == sampled["files"]
 
 
 def test_cli_refuses_a_different_world_without_regenerate(tmp_path, capsys):
@@ -407,7 +659,7 @@ def test_cli_refuses_a_different_world_without_regenerate(tmp_path, capsys):
 
     assert main(["--out", str(tmp_path), *different]) == 1
     assert "regenerate" in capsys.readouterr().out
-    assert not (tmp_path / "batch-002").exists()
+    assert not (tmp_path / "runs" / "batch-002.json").exists()
 
     assert main(["--out", str(tmp_path), *different, "--regenerate-world"]) == 0
 
@@ -422,9 +674,7 @@ def test_cli_accepts_an_as_of_time(tmp_path):
         "--out", str(tmp_path), *ARGS, "--as-of", "2027-02-01T00:00:00Z",
     ]) == 0
 
-    summary = json.loads(
-        (tmp_path / "batch-001" / "run_summary.json").read_text()
-    )
+    summary = json.loads((tmp_path / "runs" / "batch-001.json").read_text())
 
     assert summary["settings"]["as_of"].startswith("2027-02-01")
 
@@ -463,3 +713,57 @@ def test_validation_rejects_a_payload_for_the_wrong_event_type(result):
 
     with pytest.raises(ValueError):
         validate_run(events)
+
+
+def test_a_crash_while_writing_leaves_no_completion_marker(result, tmp_path, monkeypatch):
+    import simulation.driver.writer as writer
+
+    real = writer._write
+    calls = {"n": 0}
+
+    def flaky(path, records):
+        calls["n"] += 1
+
+        if calls["n"] == 4:
+            raise OSError("disk full")
+
+        return real(path, records)
+
+    monkeypatch.setattr(writer, "_write", flaky)
+
+    with pytest.raises(OSError):
+        write_run(result, SMALL_RUN, tmp_path)
+
+    assert not (tmp_path / "runs" / "batch-001.json").exists()
+
+    monkeypatch.setattr(writer, "_write", real)
+
+    # The partly written batch is simply written again.
+    summary = write_run(result, SMALL_RUN, tmp_path)
+
+    assert (tmp_path / "runs" / "batch-001.json").is_file()
+    assert summary["files"]
+
+
+def test_sampling_always_checks_the_first_events_of_each_type(result):
+    events = deepcopy(result["events"])
+    counts = {}
+    target = None
+
+    for index, event in enumerate(events):
+        counts[event["event_type"]] = counts.get(event["event_type"], 0) + 1
+
+        # A rare event type, late in the list and not on the sampling step.
+        if (
+            event["event_type"] in ("DISPUTE_OPENED", "REVERSAL_REQUESTED", "REFUND_REQUESTED")
+            and counts[event["event_type"]] <= 5
+            and index % 1000
+        ):
+            target = index
+
+    assert target is not None
+
+    events[target]["payload"]["otp_code"] = "1"
+
+    with pytest.raises(ValueError, match="schema"):
+        validate_run(events, 0.001)

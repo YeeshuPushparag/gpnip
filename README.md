@@ -37,18 +37,31 @@ tests/         contract and integration tests
 ## Generating a dataset
 
 ```bash
+# one batch
 python -m simulation.run --transactions 5000 --seed 42 --out data
-python -m simulation.run --transactions 5000 --seed 43 --batch 2 \
-    --as-of 2027-01-15T00:00:00Z --out data
+
+# several consecutive batches (90 days each), faster schema checking
+python -m simulation.run --transactions 100000 --batches 5 \
+    --schema-check sample --out data
 ```
 
 The first run creates the world (customers, cards, merchants, terminals) in
-`data/world/`; later runs reuse it and add one batch of new transactions each
-(`data/batch-001/`, `data/batch-002/`, ...). Each batch holds `events.jsonl`,
-`transactions.jsonl`, `labels.jsonl` (kept apart from the events) and
-`run_summary.json`. A run is validated before anything is written, and the same
-settings always give identical files. Output folders are git-ignored. See
-`docs/decisions/0010-simulation-driver.md` and
+`data/world/`; later runs reuse it and add batches of new transactions. Output
+mirrors the S3 layout of the platform specification:
+
+```text
+data/historical/<domain>/batch-001.jsonl   transactions, authorizations, clearing,
+                                           settlements, refunds, disputes, fraud-signals
+data/labels/batch-001.jsonl                ground-truth labels, kept apart from events
+data/runs/batch-001.json                   summary and file checksums (written last)
+```
+
+A run is validated before anything is written, the same settings always give
+identical files, and a batch is never overwritten. `--schema-check sample`
+checks a sample of events against the JSON Schema (lifecycle, reconciliation and
+linkage checks always cover every event), which makes very large runs
+practical. Output folders are git-ignored. See
+`docs/decisions/0011-domain-layout-and-scale.md` and
 `docs/data-dictionary/dataset-files.md`.
 
 ## Running the tests

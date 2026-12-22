@@ -1,6 +1,6 @@
 # ADR 0010 — Simulation driver and dataset files
 
-Status: accepted
+Status: accepted; the output layout is superseded by ADR 0011
 
 ## Context
 
