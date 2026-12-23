@@ -1,14 +1,35 @@
 
+from datetime import datetime, timezone
+
 from simulation.customers.generator import generate_customers
 from simulation.cards.generator import generate_cards
 from simulation.merchants.generator import generate_merchants
 
 
+# Without as_of the generators use the current time, so two calls a moment
+# apart differ. Reproducibility is only promised for a fixed as_of, which is
+# what the world generator always passes.
+AS_OF = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
 def test_customer_generation_is_reproducible():
-    first = generate_customers(10, seed=123)
-    second = generate_customers(10, seed=123)
+    first = generate_customers(10, seed=123, as_of=AS_OF)
+    second = generate_customers(10, seed=123, as_of=AS_OF)
 
     assert first == second
+
+
+def test_card_and_merchant_generation_is_reproducible():
+    customers = generate_customers(10, seed=123, as_of=AS_OF)
+
+    assert (
+        generate_cards(20, customers, seed=456, as_of=AS_OF)
+        == generate_cards(20, customers, seed=456, as_of=AS_OF)
+    )
+    assert (
+        generate_merchants(20, seed=789, as_of=AS_OF)
+        == generate_merchants(20, seed=789, as_of=AS_OF)
+    )
 
 
 def test_customer_ids_are_unique():
