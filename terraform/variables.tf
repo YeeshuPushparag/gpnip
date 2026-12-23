@@ -21,3 +21,38 @@ variable "monthly_budget_usd" {
   type        = number
   default     = 50
 }
+
+variable "jenkins_instance_type" {
+  type    = string
+  default = "t3.medium"
+}
+
+variable "jenkins_running" {
+  description = "Set to false to stop the Jenkins server and save compute cost."
+  type        = bool
+  default     = true
+}
+
+variable "jenkins_ui_cidr" {
+  description = "Optional address allowed to open the Jenkins page directly, for example 203.0.113.7/32. Leave unset and use port forwarding instead."
+  type        = string
+  default     = null
+}
+
+variable "dns_zone_name" {
+  description = "Existing Route53 hosted zone."
+  type        = string
+  default     = "pushparag.online"
+}
+
+variable "jenkins_domain" {
+  description = "Jenkins address, inside the hosted zone."
+  type        = string
+  default     = "gpnip-jenkins.pushparag.online"
+}
+
+variable "jenkins_allowed_cidrs" {
+  description = "Who may reach Jenkins through the load balancer."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}

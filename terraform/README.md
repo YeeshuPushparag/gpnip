@@ -8,6 +8,8 @@ terraform/
     budget/           monthly cost alert (AWS Billing emails you)
     ecr/              container image repositories (immutable tags, scan on push)
     networking/       VPC, 2 public + 2 private subnets, S3 endpoint, no NAT
+    jenkins-ec2/      Jenkins server (t3.medium), Session Manager access, no SSH
+    jenkins-alb/      HTTPS address for Jenkins: ALB, certificate, Route53 record
   main.tf  variables.tf  outputs.tf  versions.tf  backend.tf
 ```
 
@@ -85,3 +87,41 @@ your own user (`terraform apply` in `terraform/bootstrap`, without `AWS_PROFILE`
 set to `gpnip`), then run the main Terraform as the role. This step added ECR
 (`gpnip-*` repositories only) and networking (VPC, subnets, routes, gateway and
 endpoint).
+
+## Jenkins server
+
+Created by the main Terraform. It has no SSH key and no inbound port.
+
+- **Shell:** AWS console, EC2, Instances, select `gpnip-jenkins`, Connect, tab
+  **Session Manager**. The console user needs the permissions below.
+- **First admin password:** in that shell, `sudo cat /var/lib/jenkins/secrets/initialAdminPassword`.
+  The server needs a few minutes after it is created to finish installing.
+- **Web page:** `terraform output jenkins_url` (default
+  `https://gpnip-jenkins.pushparag.online`). The load balancer terminates HTTPS
+  with a free certificate requested in this region and validated through your
+  existing Route53 zone. Jenkins' own port 8080 accepts traffic from the load
+  balancer only. After the first login, set **Manage Jenkins, System, Jenkins
+  URL** to that address.
+- **Who can reach it:** everyone by default, so GitHub can send webhooks; Jenkins
+  requires login. Narrow it with `jenkins_allowed_cidrs`.
+- **Cost:** about $55 a month if left running (server, 30 GB disk, public address and about $20 for the load balancer).
+  `-var jenkins_running=false` and `terraform apply` stops the compute charge;
+  the disk and address are still billed.
+
+Permissions the console user needs for the Session Manager tab (add as an
+inline policy on your IAM user):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["ssm:StartSession", "ssm:TerminateSession", "ssm:ResumeSession",
+                 "ssm:DescribeSessions", "ssm:GetConnectionStatus",
+                 "ssm:DescribeInstanceInformation", "ec2:DescribeInstances"],
+      "Resource": "*"
+    }
+  ]
+}
+```

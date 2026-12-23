@@ -26,3 +26,21 @@ output "public_subnet_ids" {
 output "private_subnet_ids" {
   value = module.networking.private_subnet_ids
 }
+
+output "jenkins_instance_id" {
+  value = module.jenkins.instance_id
+}
+
+output "jenkins_shell" {
+  description = "Console: EC2 -> Instances -> select it -> Connect -> Session Manager. Or from a terminal:"
+  value       = "aws ssm start-session --target ${module.jenkins.instance_id} --profile gpnip --region ${var.region}"
+}
+
+output "jenkins_web_forward" {
+  description = "Then open http://localhost:8080"
+  value       = "aws ssm start-session --target ${module.jenkins.instance_id} --profile gpnip --region ${var.region} --document-name AWS-StartPortForwardingSession --parameters portNumber=8080,localPortNumber=8080"
+}
+
+output "jenkins_url" {
+  value = module.jenkins_alb.url
+}

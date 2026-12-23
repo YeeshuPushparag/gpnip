@@ -25,3 +25,26 @@ module "ecr" {
 module "networking" {
   source = "./modules/networking"
 }
+
+module "jenkins" {
+  source = "./modules/jenkins-ec2"
+
+  vpc_id              = module.networking.vpc_id
+  subnet_id           = module.networking.public_subnet_ids[0]
+  instance_type       = var.jenkins_instance_type
+  running             = var.jenkins_running
+  ui_cidr             = var.jenkins_ui_cidr
+  ecr_repository_arns = values(module.ecr.repository_arns)
+}
+
+module "jenkins_alb" {
+  source = "./modules/jenkins-alb"
+
+  vpc_id                    = module.networking.vpc_id
+  public_subnet_ids         = module.networking.public_subnet_ids
+  instance_id               = module.jenkins.instance_id
+  jenkins_security_group_id = module.jenkins.security_group_id
+  zone_name                 = var.dns_zone_name
+  domain                    = var.jenkins_domain
+  allowed_cidrs             = var.jenkins_allowed_cidrs
+}

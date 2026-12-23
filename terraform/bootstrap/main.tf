@@ -96,8 +96,9 @@ resource "aws_iam_role" "terraform" {
   max_session_duration = 3600
 }
 
-# Least privilege for what exists today: GPNIP buckets, repositories, networking
-# and the cost budget.
+# Least privilege for what exists today: GPNIP buckets, repositories, networking,
+# servers, gpnip-* roles, DNS records, certificates, load balancers and the
+# cost budget.
 # Each new module (IAM, ECR, EC2, MSK) adds only the actions it needs.
 data "aws_iam_policy_document" "terraform_permissions" {
   statement {
@@ -133,6 +134,122 @@ data "aws_iam_policy_document" "terraform_permissions" {
       "ec2:*InternetGateway*",
     ]
     resources = ["*"]
+  }
+
+  statement {
+    sid = "Servers"
+    actions = [
+      "ec2:*Instances",
+      "ec2:ModifyInstanceAttribute",
+      "ec2:ModifyInstanceMetadataOptions",
+      "ec2:*SecurityGroup*",
+    ]
+    resources = ["*"]
+  }
+
+  # Roles and instance profiles named gpnip-* only.
+  statement {
+    sid = "GpnipRoles"
+    actions = [
+      "iam:CreateRole",
+      "iam:DeleteRole",
+      "iam:GetRole",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:PutRolePolicy",
+      "iam:GetRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:ListRolePolicies",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfilesForRole",
+      "iam:TagRole",
+      "iam:UntagRole",
+      "iam:CreateInstanceProfile",
+      "iam:DeleteInstanceProfile",
+      "iam:GetInstanceProfile",
+      "iam:AddRoleToInstanceProfile",
+      "iam:RemoveRoleFromInstanceProfile",
+      "iam:TagInstanceProfile",
+      "iam:UntagInstanceProfile",
+    ]
+    resources = [
+      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/gpnip-*",
+      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:instance-profile/gpnip-*",
+    ]
+  }
+
+  # Only the Session Manager policy may be attached to those roles.
+  statement {
+    sid       = "AttachSessionManagerPolicyOnly"
+    actions   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/gpnip-*"]
+
+    condition {
+      test     = "ArnEquals"
+      variable = "iam:PolicyARN"
+      values   = ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"]
+    }
+  }
+
+  statement {
+    sid       = "PassRolesToServers"
+    actions   = ["iam:PassRole"]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/gpnip-*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ec2.amazonaws.com"]
+    }
+  }
+
+  # Jenkins address: read the existing DNS zone, add records in it, request a
+  # certificate, and build the load balancer.
+  statement {
+    sid = "DnsCertificateLoadBalancer"
+    actions = [
+      "route53:GetHostedZone",
+      "route53:ListHostedZones",
+      "route53:ListHostedZonesByName",
+      "route53:ListResourceRecordSets",
+      "route53:ChangeResourceRecordSets",
+      "route53:GetChange",
+      "route53:ListTagsForResource",
+      "acm:RequestCertificate",
+      "acm:DescribeCertificate",
+      "acm:DeleteCertificate",
+      "acm:AddTagsToCertificate",
+      "acm:RemoveTagsFromCertificate",
+      "acm:ListTagsForCertificate",
+      "elasticloadbalancing:*",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "LoadBalancerServiceRole"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["arn:aws:iam::*:role/aws-service-role/elasticloadbalancing.amazonaws.com/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:AWSServiceName"
+      values   = ["elasticloadbalancing.amazonaws.com"]
+    }
+  }
+
+  # The role may not change or delete itself, whatever the gpnip-* rules above say.
+  statement {
+    sid    = "NotItself"
+    effect = "Deny"
+    actions = [
+      "iam:PutRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:AttachRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:DeleteRole",
+    ]
+    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/gpnip-terraform"]
   }
 
   statement {
