@@ -56,3 +56,20 @@ variable "jenkins_allowed_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+
+variable "generator_instance_type" {
+  type    = string
+  default = "t3.medium"
+}
+
+variable "generator_volume_gb" {
+  description = "Disk for generated data before it is uploaded."
+  type        = number
+  default     = 50
+}
+
+variable "generator_running" {
+  description = "Set to false to stop the generator server and save compute cost."
+  type        = bool
+  default     = true
+}

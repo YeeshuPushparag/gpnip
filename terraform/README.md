@@ -10,6 +10,7 @@ terraform/
     networking/       VPC, 2 public + 2 private subnets, S3 endpoint, no NAT
     jenkins-ec2/      Jenkins server (t3.medium), Session Manager access, no SSH
     jenkins-alb/      HTTPS address for Jenkins: ALB, certificate, Route53 record
+    generator-ec2/    Generator server (t3.medium): runs the ECR image, uploads to S3
   main.tf  variables.tf  outputs.tf  versions.tf  backend.tf
 ```
 
@@ -107,6 +108,31 @@ Created by the main Terraform. It has no SSH key and no inbound port.
 - **Cost:** about $55 a month if left running (server, 30 GB disk, public address and about $20 for the load balancer).
   `-var jenkins_running=false` and `terraform apply` stops the compute charge;
   the disk and address are still billed.
+
+## Generator server
+
+Created by the main Terraform, like Jenkins: no SSH key, no inbound port, shell
+through Session Manager (EC2, Instances, `gpnip-generator`, Connect, Session
+Manager tab; the same console permissions as for Jenkins).
+
+It pulls the image Jenkins pushed to ECR, so the first image must exist
+(Jenkins has built one when `gpnip-generator` in ECR shows a `src-...` tag).
+
+```bash
+# in the Session Manager shell; the newest image in ECR is used
+sudo gpnip-generate --transactions 5000
+sudo gpnip-generate --transactions 5000 --batches 2 --batch 2   # a second run
+sudo GPNIP_TAG=src-abc123def456 gpnip-generate --transactions 5000
+```
+
+It runs `simulation.run` into `/var/gpnip/data`, then `simulation.upload` to the
+data bucket with the server's own role (no keys). A batch is never overwritten,
+so later runs need `--batch N`. The role may pull images and write that bucket,
+nothing else.
+
+- **Cost:** about $35 a month for `t3.medium` if left running, plus the 50 GB disk.
+  Stop it from the console when you are not using it, or set
+  `-var generator_running=false` and apply.
 
 Permissions the console user needs for the Session Manager tab (add as an
 inline policy on your IAM user):

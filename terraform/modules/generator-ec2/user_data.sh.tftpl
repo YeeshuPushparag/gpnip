@@ -1,0 +1,49 @@
+#!/bin/bash
+# First boot: Docker and the gpnip-generate command.
+set -euo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+# Generated data lives here until it is uploaded. The image runs as uid 10001.
+mkdir -p /var/gpnip/data
+chown 10001:10001 /var/gpnip/data
+
+cat > /usr/local/bin/gpnip-generate <<'SCRIPT'
+#!/bin/bash
+# Generate a dataset with the gpnip-generator image, then upload it to S3.
+#   sudo gpnip-generate [simulation.run options]
+#   sudo gpnip-generate --transactions 5000 --batches 2
+#   sudo GPNIP_TAG=src-abc123def456 gpnip-generate --transactions 5000
+# Without GPNIP_TAG the newest image in ECR is used. Add --batch N when the
+# data folder already holds earlier batches: a batch is never overwritten.
+set -euo pipefail
+
+REGION=${region}
+REGISTRY=${registry}
+REPOSITORY=${repository}
+BUCKET=${bucket}
+DATA=/var/gpnip/data
+
+TAG="$(printenv GPNIP_TAG || true)"
+if [ -z "$TAG" ]; then
+    TAG="$(aws ecr describe-images --region "$REGION" --repository-name "$REPOSITORY" \
+        --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageTags[0]' --output text)"
+fi
+IMAGE="$REGISTRY/$REPOSITORY:$TAG"
+
+# Keep the registry login out of root's home folder.
+DOCKER_CONFIG="$(mktemp -d)"
+export DOCKER_CONFIG
+trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+aws ecr get-login-password --region "$REGION" |
+    docker login --username AWS --password-stdin "$REGISTRY"
+
+echo "Using $IMAGE"
+docker pull "$IMAGE"
+docker run --rm -v "$DATA":/data "$IMAGE" simulation.run --out /data "$@"
+docker run --rm -v "$DATA":/data "$IMAGE" simulation.upload \
+    --bucket "$BUCKET" --region "$REGION" --out /data
+SCRIPT
+chmod 755 /usr/local/bin/gpnip-generate
