@@ -2,6 +2,7 @@
 # Build the generator image, or push it to ECR.
 #   bash ci/image.sh tag     print the image tag
 #   bash ci/image.sh build   build, then run a small simulation inside it
+#                            (skipped if ECR already has the tag)
 #   bash ci/image.sh push    log in to ECR and push (skipped if the tag exists)
 #
 # The tag is a short hash of the files that go into the image, so it changes only
@@ -24,11 +25,24 @@ account() {
     aws sts get-caller-identity --query Account --output text
 }
 
+# True when ECR already holds this tag, which means this exact image exists.
+tag_in_ecr() {
+    aws ecr describe-images --repository-name "$REPO" \
+        --image-ids imageTag="$TAG" >/dev/null 2>&1
+}
+
 case "${1:-}" in
 tag)
     echo "$TAG"
     ;;
 build)
+    # Nothing that goes into the image changed, so there is nothing to build.
+    # If ECR cannot be asked (no AWS access, for example), build anyway.
+    if tag_in_ecr; then
+        echo "${REPO}:${TAG} is already in ECR; image unchanged, skipping the build."
+        exit 0
+    fi
+
     # The label records which commit first produced this image.
     docker build --label "git.commit=${COMMIT}" -t "${REPO}:${TAG}" .
 
@@ -40,8 +54,7 @@ push)
     REGISTRY="$(account).dkr.ecr.${REGION}.amazonaws.com"
     IMAGE="${REGISTRY}/${REPO}:${TAG}"
 
-    if aws ecr describe-images --repository-name "$REPO" \
-        --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+    if tag_in_ecr; then
         echo "${REPO}:${TAG} is already in ECR; nothing to push."
         exit 0
     fi

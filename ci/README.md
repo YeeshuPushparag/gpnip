@@ -4,7 +4,7 @@
 
 1. **Test**: `ci/run-tests.sh` runs all tests in a clean `python:3.12-slim` container.
 2. **Build image**: `ci/image.sh build` builds the generator image and runs a
-   200-transaction simulation inside it.
+   200-transaction simulation inside it. Skipped when ECR already has the tag.
 3. **Push image** (branch `main` only): `ci/image.sh push` pushes it to the ECR
    repository `gpnip-generator`.
 
@@ -12,7 +12,7 @@ The image tag is `src-` plus a short hash of the files that go into the image
 (`simulation/`, `schemas/`, `requirements/generator.txt`, `Dockerfile`,
 `.dockerignore`). Tests run on every commit, but a commit that changes none of
 those files (a README, a test, the Jenkinsfile) has the same tag as before, so
-nothing new is pushed. `bash ci/image.sh tag` prints the tag. The commit that
+nothing is built or pushed; only the tests run. `bash ci/image.sh tag` prints the tag. The commit that
 first produced an image is stored in its `git.commit` label
 (`docker inspect <image>`).
 

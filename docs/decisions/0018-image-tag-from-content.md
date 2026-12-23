@@ -24,6 +24,10 @@ pushed a new image, including README or test changes. ECR keeps only the newest
 
 - A tag now names the code, not a commit; two commits with identical image
   inputs share one image.
-- The build stage still runs on every commit (Docker's cache makes it quick), so
-  Dockerfile and script mistakes are caught before a push is attempted.
+- **The build is skipped too when ECR already has the tag.** Only tests run for
+  commits that do not change the image. A commit that changes the Dockerfile or
+  code has a new tag, so it is built, smoke-tested and pushed. If ECR cannot be
+  asked, the build runs anyway.
+- A base-image security update does not change the tag. Picking those up needs a
+  scheduled rebuild, which is left for later.
 - The one image already in ECR (tagged with a commit) stays until it expires.

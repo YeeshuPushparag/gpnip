@@ -129,6 +129,15 @@ def test_build_makes_the_image_and_runs_a_simulation_in_it(stubbed):
 
 
 @needs_bash
+def test_build_is_skipped_when_ecr_already_has_the_image(stubbed):
+    result, calls = stubbed("build", tag_exists=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "skipping the build" in result.stdout
+    assert not any(c.startswith("docker") for c in calls)
+
+
+@needs_bash
 def test_push_logs_in_and_pushes_the_commit_tag(stubbed):
     result, calls = stubbed("push", tag_exists=False)
     image = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/gpnip-generator:src-0123456789ab"
