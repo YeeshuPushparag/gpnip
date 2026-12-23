@@ -139,23 +139,161 @@ def test_rendered_start_up_script_has_valid_shell_syntax(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.skipif(shutil.which("bash") is None or __import__("sys").platform == "win32",
-                    reason="needs bash on Linux or macOS")
-def test_the_generate_command_inside_it_has_valid_shell_syntax(tmp_path):
-    body = render().split("<<'SCRIPT'\n")[1].split("\nSCRIPT\n")[0]
-    script = tmp_path / "gpnip-generate"
-    script.write_text(body, encoding="utf-8")
+def embedded(name: str) -> str:
+    """The file written by ``cat > <path> <<'NAME'`` inside the start-up script."""
+    return render().split(f"<<'{name}'\n")[1].split(f"\n{name}\n")[0] + "\n"
+
+
+needs_bash = pytest.mark.skipif(
+    shutil.which("bash") is None or __import__("sys").platform == "win32",
+    reason="needs bash on Linux or macOS",
+)
+
+
+@needs_bash
+@pytest.mark.parametrize("name", ["COMMON", "GENERATE", "UPLOAD"])
+def test_each_embedded_script_has_valid_shell_syntax(tmp_path, name):
+    script = tmp_path / name
+    script.write_text(embedded(name), encoding="utf-8")
     result = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
 
 
-def test_the_generate_command_uploads_what_it_generated_to_the_data_bucket():
+def test_the_start_up_script_installs_the_two_commands_and_their_library():
     body = render()
 
-    assert "simulation.run --out /data" in body
-    assert "simulation.upload" in body and "--bucket gpnip-data-123456789012" not in body
-    assert '--bucket "$BUCKET"' in body and "BUCKET=gpnip-data-123456789012" in body
+    for path in ("/usr/local/lib/gpnip/common.sh", "/usr/local/bin/gpnip-generate",
+                 "/usr/local/bin/gpnip-upload"):
+        assert f"cat > {path} <<" in body
+
+    assert "chmod 755 /usr/local/bin/gpnip-generate" in body
+    assert "chmod 755 /usr/local/bin/gpnip-upload" in body
+    assert "BUCKET=gpnip-data-123456789012" in body
+
+
+# The commands are run for real with stand-ins for docker and aws that record
+# what they are asked to do.
+
+STUB = """#!/bin/bash
+echo "$(basename "$0") $*" >> "$GPNIP_LOG"
+case "$(basename "$0") $1" in
+  "aws ecr")
+    case "$2" in
+      get-login-password) echo secret-token ;;
+      describe-images) echo "${STUB_TAG-src-newest}" ;;
+    esac ;;
+  "docker login") cat > /dev/null ;;
+  "docker run")
+    if [ -n "${STUB_FAIL-}" ] && printf '%s' "$*" | grep -q -- "$STUB_FAIL"; then exit 1; fi ;;
+esac
+"""
+
+
+@pytest.fixture
+def server(tmp_path):
+    """The two commands, installed in a temporary 'server' with stub tools."""
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "common.sh").write_text(embedded("COMMON"), encoding="utf-8")
+    tools = tmp_path / "bin"
+    tools.mkdir()
+
+    for name in ("docker", "aws"):
+        (tools / name).write_text(STUB, encoding="utf-8")
+        (tools / name).chmod(0o755)
+
+    for name, marker in (("gpnip-generate", "GENERATE"), ("gpnip-upload", "UPLOAD")):
+        text = embedded(marker).replace("/usr/local/lib/gpnip", str(lib))
+        (tools / name).write_text(text, encoding="utf-8")
+        (tools / name).chmod(0o755)
+
+    log = tmp_path / "log"
+    log.write_text("")
+
+    def run(command, *args, **env):
+        environment = {"PATH": f"{tools}:/usr/bin:/bin", "GPNIP_LOG": str(log),
+                       "TMPDIR": str(tmp_path), **env}
+        result = subprocess.run([str(tools / command), *args], capture_output=True,
+                                text=True, env=environment)
+        lines = [line for line in log.read_text().splitlines() if line.startswith("docker run")]
+
+        return result, lines
+
+    return run
+
+
+def programs(lines):
+    return [line.split(" simulation.")[1].split()[0] for line in lines]
+
+
+@needs_bash
+def test_generate_downloads_the_world_then_generates_then_uploads(server):
+    result, runs = server("gpnip-generate", "--transactions", "5000", "--batch", "3")
+
+    assert result.returncode == 0, result.stderr
+    assert programs(runs) == ["download", "run", "upload"]
+    assert "--transactions 5000 --batch 3" in runs[1]
+    assert all("gpnip-generator:src-newest" in line for line in runs)
+    assert all("-v /var/gpnip/data:/data" in line for line in runs)
+    assert "--bucket gpnip-data-123456789012" in runs[0] + runs[2]
+
+
+@needs_bash
+def test_a_failed_download_stops_before_anything_is_generated(server):
+    result, runs = server("gpnip-generate", "--transactions", "5", STUB_FAIL="simulation.download")
+
+    assert result.returncode != 0
+    assert programs(runs) == ["download"]
+
+
+@needs_bash
+def test_a_failed_upload_says_how_to_retry_without_regenerating(server):
+    result, runs = server("gpnip-generate", "--transactions", "5", STUB_FAIL="simulation.upload")
+
+    assert result.returncode == 1
+    assert programs(runs) == ["download", "run", "upload"]
+    assert "sudo gpnip-upload" in result.stderr
+
+
+@needs_bash
+def test_upload_command_only_uploads_and_passes_its_options_on(server):
+    result, runs = server("gpnip-upload", "--dry-run", "--batches", "3")
+
+    assert result.returncode == 0, result.stderr
+    assert programs(runs) == ["upload"]
+    assert runs[0].endswith("--out /data --dry-run --batches 3")
+
+
+@needs_bash
+def test_the_tag_comes_from_the_environment_or_the_newest_image(server, tmp_path):
+    _, runs = server("gpnip-upload")
+    assert "gpnip-generator:src-newest" in runs[0]
+
+    log = (tmp_path / "log").read_text()
+    assert "aws ecr describe-images" in log
+
+    (tmp_path / "log").write_text("")
+    _, runs = server("gpnip-upload", GPNIP_TAG="src-pinned")
+    assert "gpnip-generator:src-pinned" in runs[0]
+    assert "describe-images" not in (tmp_path / "log").read_text()
+
+
+@needs_bash
+def test_an_empty_registry_is_an_error_not_an_image_called_none(server):
+    result, runs = server("gpnip-upload", STUB_TAG="None")
+
+    assert result.returncode == 1 and runs == []
+    assert "no image found" in result.stderr
+
+
+@needs_bash
+def test_the_registry_password_goes_through_stdin_and_never_the_command_line(server, tmp_path):
+    server("gpnip-upload")
+    log = (tmp_path / "log").read_text()
+
+    assert "secret-token" not in log
+    assert "docker login --username AWS --password-stdin" in log
 
 
 # ---- the generator's permissions cover what the uploader does ----

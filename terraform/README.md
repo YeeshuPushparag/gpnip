@@ -120,15 +120,34 @@ It pulls the image Jenkins pushed to ECR, so the first image must exist
 
 ```bash
 # in the Session Manager shell; the newest image in ECR is used
-sudo gpnip-generate --transactions 5000
-sudo gpnip-generate --transactions 5000 --batches 2 --batch 2   # a second run
-sudo GPNIP_TAG=src-abc123def456 gpnip-generate --transactions 5000
+sudo gpnip-generate --transactions 5000 --batch 3
+sudo gpnip-generate --transactions 5000 --batches 2 --batch 4   # two more
+sudo GPNIP_TAG=src-abc123def456 gpnip-generate --transactions 5000 --batch 3
+sudo gpnip-upload                       # upload what is already on the disk
+sudo gpnip-upload --dry-run             # show what would be uploaded
 ```
 
-It runs `simulation.run` into `/var/gpnip/data`, then `simulation.upload` to the
-data bucket with the server's own role (no keys). A batch is never overwritten,
-so later runs need `--batch N`. The role may pull images and write that bucket,
-nothing else.
+`gpnip-generate` does three things in order, with the server's own role (no keys):
+
+1. `simulation.download`: if the server has no world (customers, cards,
+   merchants), it takes the one in S3. If S3 has none, the next step creates it.
+   This keeps every server on the same dataset.
+2. `simulation.run` into `/var/gpnip/data`.
+3. `simulation.upload` to the data bucket. A file already in S3 with the same
+   content is skipped; one with different content is an error, never an
+   overwrite. If this step fails, the data stays on the disk: fix the cause and
+   run `sudo gpnip-upload`.
+
+A batch is never overwritten, so each run needs a new `--batch N`. The role may
+pull images and write that bucket, nothing else.
+
+The two commands are written when the server first boots. Changing the script
+in Terraform does not change a server that already exists; replace it (the data
+bucket keeps everything that was uploaded):
+
+```bash
+terraform apply -replace="module.generator.aws_instance.generator" -var budget_email=you@example.com
+```
 
 - **Cost:** about $35 a month for `t3.medium` if left running, plus the 50 GB disk.
   Stop it from the console when you are not using it, or set

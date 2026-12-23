@@ -1,5 +1,5 @@
 #!/bin/bash
-# First boot: Docker and the gpnip-generate command.
+# First boot: Docker and the gpnip-generate and gpnip-upload commands.
 set -euo pipefail
 
 dnf install -y docker
@@ -9,41 +9,91 @@ systemctl enable --now docker
 mkdir -p /var/gpnip/data
 chown 10001:10001 /var/gpnip/data
 
-cat > /usr/local/bin/gpnip-generate <<'SCRIPT'
-#!/bin/bash
-# Generate a dataset with the gpnip-generator image, then upload it to S3.
-#   sudo gpnip-generate [simulation.run options]
-#   sudo gpnip-generate --transactions 5000 --batches 2
-#   sudo GPNIP_TAG=src-abc123def456 gpnip-generate --transactions 5000
-# Without GPNIP_TAG the newest image in ECR is used. Add --batch N when the
-# data folder already holds earlier batches: a batch is never overwritten.
-set -euo pipefail
+mkdir -p /usr/local/lib/gpnip
 
+cat > /usr/local/lib/gpnip/common.sh <<'COMMON'
+# Shared by gpnip-generate and gpnip-upload.
 REGION=${region}
 REGISTRY=${registry}
 REPOSITORY=${repository}
 BUCKET=${bucket}
 DATA=/var/gpnip/data
 
-TAG="$(printenv GPNIP_TAG || true)"
-if [ -z "$TAG" ]; then
-    TAG="$(aws ecr describe-images --region "$REGION" --repository-name "$REPOSITORY" \
-        --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageTags[0]' --output text)"
+# Picks the image (GPNIP_TAG, or the newest in ECR), logs in and pulls it.
+# Sets IMAGE for gpnip_run.
+gpnip_prepare() {
+    local tag
+    tag="$(printenv GPNIP_TAG || true)"
+
+    if [ -z "$tag" ]; then
+        tag="$(aws ecr describe-images --region "$REGION" --repository-name "$REPOSITORY" \
+            --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageTags[0]' --output text)"
+    fi
+
+    if [ -z "$tag" ] || [ "$tag" = "None" ]; then
+        echo "error: no image found in $REPOSITORY" >&2
+        exit 1
+    fi
+
+    IMAGE="$REGISTRY/$REPOSITORY:$tag"
+
+    # Keep the registry login out of root's home folder.
+    DOCKER_CONFIG="$(mktemp -d)"
+    export DOCKER_CONFIG
+    trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+    aws ecr get-login-password --region "$REGION" |
+        docker login --username AWS --password-stdin "$REGISTRY"
+
+    echo "Using $IMAGE"
+    docker pull "$IMAGE"
+}
+
+# Runs one of the image's programs (simulation.run, simulation.upload, ...)
+# with the data folder mounted at /data.
+gpnip_run() {
+    docker run --rm -v "$DATA":/data "$IMAGE" "$@"
+}
+COMMON
+
+cat > /usr/local/bin/gpnip-generate <<'GENERATE'
+#!/bin/bash
+# Generate a dataset with the gpnip-generator image and upload it to S3.
+#   sudo gpnip-generate [simulation.run options]
+#   sudo gpnip-generate --transactions 5000 --batch 3
+#   sudo gpnip-generate --transactions 5000 --batches 2 --batch 3
+#   sudo GPNIP_TAG=src-abc123def456 gpnip-generate --transactions 5000
+# The world (customers, cards, merchants) is taken from S3 when this server has
+# none, so every server continues the same dataset. Without GPNIP_TAG the
+# newest image in ECR is used. Add --batch N when earlier batches exist: a batch
+# is never overwritten.
+set -euo pipefail
+. /usr/local/lib/gpnip/common.sh
+
+gpnip_prepare
+gpnip_run simulation.download --bucket "$BUCKET" --region "$REGION" --out /data
+gpnip_run simulation.run --out /data "$@"
+
+if ! gpnip_run simulation.upload --bucket "$BUCKET" --region "$REGION" --out /data; then
+    echo "The data is generated and kept on this server, but the upload failed." >&2
+    echo "Fix the cause, then run: sudo gpnip-upload" >&2
+    exit 1
 fi
-IMAGE="$REGISTRY/$REPOSITORY:$TAG"
-
-# Keep the registry login out of root's home folder.
-DOCKER_CONFIG="$(mktemp -d)"
-export DOCKER_CONFIG
-trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-
-aws ecr get-login-password --region "$REGION" |
-    docker login --username AWS --password-stdin "$REGISTRY"
-
-echo "Using $IMAGE"
-docker pull "$IMAGE"
-docker run --rm -v "$DATA":/data "$IMAGE" simulation.run --out /data "$@"
-docker run --rm -v "$DATA":/data "$IMAGE" simulation.upload \
-    --bucket "$BUCKET" --region "$REGION" --out /data
-SCRIPT
+GENERATE
 chmod 755 /usr/local/bin/gpnip-generate
+
+cat > /usr/local/bin/gpnip-upload <<'UPLOAD'
+#!/bin/bash
+# Upload what is already on this server's disk. Safe to repeat: a file already
+# in S3 with the same content is skipped, and one with different content is an
+# error, never an overwrite.
+#   sudo gpnip-upload
+#   sudo gpnip-upload --dry-run
+#   sudo gpnip-upload --batches 3
+set -euo pipefail
+. /usr/local/lib/gpnip/common.sh
+
+gpnip_prepare
+gpnip_run simulation.upload --bucket "$BUCKET" --region "$REGION" --out /data "$@"
+UPLOAD
+chmod 755 /usr/local/bin/gpnip-upload

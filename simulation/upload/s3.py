@@ -2,6 +2,7 @@
 
     s3://<bucket>/[prefix/]historical/<domain>/batch-NNN.jsonl
     s3://<bucket>/[prefix/]historical/{customers,cards,merchants,terminals}/<name>.jsonl
+    s3://<bucket>/[prefix/]world/manifest.json     (settings the world was built with)
     s3://<bucket>/[prefix/]labels/batch-NNN.jsonl
     s3://<bucket>/[prefix/]runs/batch-NNN.json
 
@@ -24,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 WORLD_FILES = ("customers", "cards", "merchants", "terminals")
+MANIFEST = "manifest.json"
+MANIFEST_KEY = "world/manifest.json"
 BATCH_PATTERN = re.compile(r"^batch-(\d{3})\.json$")
 
 
@@ -68,7 +71,12 @@ def completed_batches(out_dir) -> list[int]:
     return sorted(found)
 
 
+def world_key(name: str) -> str:
+    return f"historical/{name}/{name}.jsonl"
+
+
 def plan_world(out_dir, prefix: str = "") -> list[Item]:
+    """The world files, then the manifest that says how the world was built."""
     world = Path(out_dir) / "world"
     items = []
 
@@ -79,9 +87,19 @@ def plan_world(out_dir, prefix: str = "") -> list[Item]:
             raise ValueError(f"World file is missing: {path}")
 
         items.append(
-            Item(path, _key(prefix, f"historical/{name}/{name}.jsonl"),
+            Item(path, _key(prefix, world_key(name)),
                  sha256_of(path), path.stat().st_size)
         )
+
+    manifest = world / MANIFEST
+
+    if not manifest.is_file():
+        raise ValueError(f"World file is missing: {manifest}")
+
+    items.append(
+        Item(manifest, _key(prefix, MANIFEST_KEY),
+             sha256_of(manifest), manifest.stat().st_size)
+    )
 
     return items
 
