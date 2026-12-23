@@ -158,6 +158,9 @@ def test_unknown_command_fails(stubbed):
 
 @pytest.fixture
 def project(tmp_path):
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+
     """A throwaway git project with the files the image is built from."""
     (tmp_path / "ci").mkdir()
     shutil.copy(ROOT / "ci" / "image.sh", tmp_path / "ci" / "image.sh")
@@ -230,3 +233,11 @@ def test_tag_follows_new_files_in_the_image_folders(project):
     change("simulation/new_module.py", "x = 2\n")
 
     assert tag() != before
+
+
+def test_the_test_container_gets_git_before_the_tests_run():
+    # The slim Python image has none, and the tag tests build real git projects.
+    script = (ROOT / "ci" / "run-tests.sh").read_text(encoding="utf-8")
+
+    assert "apt-get install" in script and " git" in script
+    assert script.index("apt-get install") < script.index("pytest")
