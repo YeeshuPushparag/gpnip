@@ -16,3 +16,12 @@ module "budget" {
   email             = var.budget_email
   monthly_limit_usd = var.monthly_budget_usd
 }
+
+module "ecr" {
+  source       = "./modules/ecr"
+  repositories = ["gpnip-generator"]
+}
+
+module "networking" {
+  source = "./modules/networking"
+}

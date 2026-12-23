@@ -10,3 +10,19 @@ output "bucket_uri" {
 output "upload_command" {
   value = "python -m simulation.upload --bucket ${module.s3.bucket_name} --region ${var.region} --out data"
 }
+
+output "ecr_repository_urls" {
+  value = module.ecr.repository_urls
+}
+
+output "vpc_id" {
+  value = module.networking.vpc_id
+}
+
+output "public_subnet_ids" {
+  value = module.networking.public_subnet_ids
+}
+
+output "private_subnet_ids" {
+  value = module.networking.private_subnet_ids
+}

@@ -6,6 +6,8 @@ terraform/
   modules/
     s3/               data lake bucket (private, encrypted, versioned, TLS-only)
     budget/           monthly cost alert (AWS Billing emails you)
+    ecr/              container image repositories (immutable tags, scan on push)
+    networking/       VPC, 2 public + 2 private subnets, S3 endpoint, no NAT
   main.tf  variables.tf  outputs.tf  versions.tf  backend.tf
 ```
 
@@ -46,6 +48,10 @@ Add `--profile gpnip` to the upload command so it uses the role too. Skip the
 email variable if you do not want the cost alert. `backend.hcl` and
 `terraform.tfstate` files are git-ignored.
 
+State is stored as `gpnip/foundation.tfstate`: the foundation stack, built by the
+`gpnip-terraform` role from a developer machine. The later platform stack (MSK,
+generator, Airflow), built by Jenkins, will get its own `gpnip/platform.tfstate`.
+
 The bootstrap keeps its own state in `bootstrap/terraform.tfstate` on your
 machine (the state bucket cannot hold the state that creates it). It describes
 only the state bucket and the role, and both have protection or are cheap to
@@ -70,3 +76,12 @@ Jenkins server itself is created from your machine first.
 `terraform destroy` in `terraform/`. Empty the data bucket first (versioned
 objects need `aws s3api delete-objects` or the console). The state bucket is
 protected and is removed by hand if ever needed.
+
+## Adding permissions
+
+The `gpnip-terraform` role gets only what the modules need. When a module needs
+more, the policy in `bootstrap/main.tf` grows and you re-apply the bootstrap with
+your own user (`terraform apply` in `terraform/bootstrap`, without `AWS_PROFILE`
+set to `gpnip`), then run the main Terraform as the role. This step added ECR
+(`gpnip-*` repositories only) and networking (VPC, subnets, routes, gateway and
+endpoint).

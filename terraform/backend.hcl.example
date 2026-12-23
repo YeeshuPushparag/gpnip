@@ -1,6 +1,6 @@
 # Copy to backend.hcl and use the values printed by `terraform output` in bootstrap/.
 bucket       = "gpnip-tfstate-<account id>"
-key          = "gpnip/terraform.tfstate"
+key          = "gpnip/foundation.tfstate"
 region       = "ap-south-1"
 encrypt      = true
 use_lockfile = true

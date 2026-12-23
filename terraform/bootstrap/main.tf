@@ -96,7 +96,8 @@ resource "aws_iam_role" "terraform" {
   max_session_duration = 3600
 }
 
-# Least privilege for what exists today: GPNIP buckets and the cost budget.
+# Least privilege for what exists today: GPNIP buckets, repositories, networking
+# and the cost budget.
 # Each new module (IAM, ECR, EC2, MSK) adds only the actions it needs.
 data "aws_iam_policy_document" "terraform_permissions" {
   statement {
@@ -108,6 +109,29 @@ data "aws_iam_policy_document" "terraform_permissions" {
   statement {
     sid       = "ListBuckets"
     actions   = ["s3:ListAllMyBuckets"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "GpnipRepositories"
+    actions   = ["ecr:*"]
+    resources = ["arn:aws:ecr:*:${data.aws_caller_identity.current.account_id}:repository/gpnip-*"]
+  }
+
+  # Networking only (VPC, subnets, routes, gateway, endpoint). Servers and
+  # security groups are added with the modules that need them.
+  statement {
+    sid = "Networking"
+    actions = [
+      "ec2:Describe*",
+      "ec2:CreateTags",
+      "ec2:DeleteTags",
+      "ec2:*Vpc*",
+      "ec2:*Subnet*",
+      "ec2:*RouteTable*",
+      "ec2:*Route",
+      "ec2:*InternetGateway*",
+    ]
     resources = ["*"]
   }
 
@@ -146,7 +170,7 @@ output "backend_hcl" {
   description = "Contents for terraform/backend.hcl"
   value       = <<-EOT
     bucket       = "${aws_s3_bucket.state.bucket}"
-    key          = "gpnip/terraform.tfstate"
+    key          = "gpnip/foundation.tfstate"
     region       = "${var.region}"
     encrypt      = true
     use_lockfile = true
