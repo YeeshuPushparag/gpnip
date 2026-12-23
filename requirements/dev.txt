@@ -1,0 +1,4 @@
+# Tests and local development. Includes the generator's requirements.
+-r generator.txt
+pytest>=8,<9
+moto[s3]>=5,<6

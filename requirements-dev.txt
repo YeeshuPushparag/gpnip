@@ -1,4 +1,2 @@
--r requirements.txt
-jsonschema>=4.23,<5
-pytest>=8,<9
-moto[s3]>=5,<6
+# Tests and local development (kept so "pip install -r requirements-dev.txt" still works).
+-r requirements/dev.txt

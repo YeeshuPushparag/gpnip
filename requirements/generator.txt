@@ -1,0 +1,5 @@
+# Everything the simulator and the S3 uploader import at run time.
+# This is all the generator image installs.
+Faker>=37,<39
+jsonschema>=4.23,<5
+boto3>=1.34,<2

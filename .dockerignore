@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+data
+output
+terraform
+docs
+tests
+*.patch
+*.zip
+*.jsonl
+*.parquet
+*.tfstate*
+.terraform

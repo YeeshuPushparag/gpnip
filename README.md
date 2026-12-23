@@ -78,6 +78,23 @@ is safe to repeat. Different content under an existing key is an error: batches
 are never overwritten. Use `--dry-run` to preview. See `terraform/README.md` and
 `docs/decisions/0012-s3-upload-and-aws-foundation.md`.
 
+## Docker
+
+The generator runs in a container on the generator server. The image holds the
+simulator and the uploader only (`requirements/generator.txt`); no credentials,
+data or tests.
+
+```powershell
+docker build -t gpnip-generator .
+docker run --rm -v "${PWD}/data:/data" gpnip-generator simulation.run --transactions 5000 --out /data
+```
+
+The entrypoint is `python -m`, so the first argument is the module
+(`simulation.run` or `simulation.upload`). On an EC2 server the uploader uses the
+server's IAM role, so no keys are needed. Requirements are split per image under
+`requirements/` (`generator.txt`, `dev.txt`; producer and Airflow files follow
+with those phases). See `docs/decisions/0014-generator-container.md`.
+
 ## Running the tests
 
 ```bash
