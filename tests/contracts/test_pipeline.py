@@ -77,7 +77,13 @@ def test_scripts_do_not_depend_on_the_executable_bit():
 
 STUBS = {
     "docker": 'echo "docker $*" >> "$STUB_LOG"\n[ "$1" = login ] && cat > /dev/null\nexit 0\n',
-    "git": 'echo abc123def456\n',
+    "git": (
+        'case "$1" in\n'
+        '  ls-tree) printf "100644 blob aaa\\tDockerfile\\n" ;;\n'
+        '  hash-object) cat > /dev/null; echo 0123456789abcdef0123456789abcdef01234567 ;;\n'
+        '  rev-parse) echo abc123def456 ;;\n'
+        'esac\n'
+    ),
     "aws": (
         'echo "aws $*" >> "$STUB_LOG"\n'
         'case "$1 $2" in\n'
@@ -115,8 +121,9 @@ def test_build_makes_the_image_and_runs_a_simulation_in_it(stubbed):
     result, calls = stubbed("build", tag_exists=False)
 
     assert result.returncode == 0, result.stderr
-    assert "docker build -t gpnip-generator:abc123def456 ." in calls
-    assert any(c.startswith("docker run --rm gpnip-generator:abc123def456 simulation.run")
+    assert ("docker build --label git.commit=abc123def456 "
+            "-t gpnip-generator:src-0123456789ab .") in calls
+    assert any(c.startswith("docker run --rm gpnip-generator:src-0123456789ab simulation.run")
                for c in calls)
     assert not any("push" in c for c in calls)
 
@@ -124,7 +131,7 @@ def test_build_makes_the_image_and_runs_a_simulation_in_it(stubbed):
 @needs_bash
 def test_push_logs_in_and_pushes_the_commit_tag(stubbed):
     result, calls = stubbed("push", tag_exists=False)
-    image = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/gpnip-generator:abc123def456"
+    image = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/gpnip-generator:src-0123456789ab"
 
     assert result.returncode == 0, result.stderr
     assert f"docker push {image}" in calls
@@ -145,3 +152,81 @@ def test_unknown_command_fails(stubbed):
     result, _ = stubbed("deploy", tag_exists=False)
 
     assert result.returncode == 2
+
+
+# ---- the tag follows the image's contents, using real git ----
+
+@pytest.fixture
+def project(tmp_path):
+    """A throwaway git project with the files the image is built from."""
+    (tmp_path / "ci").mkdir()
+    shutil.copy(ROOT / "ci" / "image.sh", tmp_path / "ci" / "image.sh")
+    for name, text in {
+        "Dockerfile": "FROM python:3.12-slim\n",
+        ".dockerignore": "tests\n",
+        "requirements/generator.txt": "Faker\n",
+        "simulation/run.py": "print(1)\n",
+        "schemas/a.json": "{}\n",
+        "README.md": "hello\n",
+        "tests/test_a.py": "x = 1\n",
+        "Jenkinsfile": "// a\n",
+    }.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                       cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "first")
+
+    def tag():
+        out = subprocess.run(["bash", "ci/image.sh", "tag"], cwd=tmp_path,
+                             check=True, capture_output=True, text=True)
+        return out.stdout.strip()
+
+    def change(name, text):
+        (tmp_path / name).write_text(text)
+        git("add", "-A")
+        git("commit", "-qm", f"change {name}")
+
+    return tag, change
+
+
+@needs_bash
+@pytest.mark.parametrize("name", ["README.md", "tests/test_a.py", "Jenkinsfile",
+                                  "ci/README.md"])
+def test_tag_ignores_files_that_are_not_in_the_image(project, name):
+    tag, change = project
+    before = tag()
+
+    change(name, "# edited\n")
+
+    assert tag() == before
+
+
+@needs_bash
+@pytest.mark.parametrize("name", ["simulation/run.py", "schemas/a.json", "Dockerfile",
+                                  ".dockerignore", "requirements/generator.txt"])
+def test_tag_changes_when_a_file_in_the_image_changes(project, name):
+    tag, change = project
+    before = tag()
+
+    change(name, "# edited\n")
+
+    after = tag()
+    assert after != before
+    assert re.fullmatch(r"src-[0-9a-f]{12}", after)
+
+
+@needs_bash
+def test_tag_follows_new_files_in_the_image_folders(project):
+    tag, change = project
+    before = tag()
+
+    change("simulation/new_module.py", "x = 2\n")
+
+    assert tag() != before

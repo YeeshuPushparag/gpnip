@@ -1,22 +1,36 @@
 #!/usr/bin/env bash
 # Build the generator image, or push it to ECR.
+#   bash ci/image.sh tag     print the image tag
 #   bash ci/image.sh build   build, then run a small simulation inside it
 #   bash ci/image.sh push    log in to ECR and push (skipped if the tag exists)
-# The tag is the git commit. ECR tags are immutable, so a tag is never replaced.
+#
+# The tag is a short hash of the files that go into the image, so it changes only
+# when the image would change. A commit that touches only a README, the tests or
+# these scripts gives the same tag, and the push is skipped because ECR already
+# has it. ECR tags are immutable, so a tag is never replaced.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 REGION="${AWS_DEFAULT_REGION:-ap-south-1}"
 REPO="${ECR_REPOSITORY:-gpnip-generator}"
-TAG="$(git rev-parse --short=12 HEAD)"
+COMMIT="$(git rev-parse --short=12 HEAD)"
+
+# Everything the Dockerfile copies, plus the Dockerfile itself. ls-tree lists
+# each file's content hash, so editing a file changes the tag.
+TAG="src-$(git ls-tree -r HEAD -- Dockerfile .dockerignore \
+    requirements/generator.txt simulation schemas | git hash-object --stdin | cut -c1-12)"
 
 account() {
     aws sts get-caller-identity --query Account --output text
 }
 
 case "${1:-}" in
+tag)
+    echo "$TAG"
+    ;;
 build)
-    docker build -t "${REPO}:${TAG}" .
+    # The label records which commit first produced this image.
+    docker build --label "git.commit=${COMMIT}" -t "${REPO}:${TAG}" .
 
     # Prove the image works: produce a small dataset, schema-checked, inside it.
     docker run --rm "${REPO}:${TAG}" simulation.run \
@@ -45,7 +59,7 @@ push)
     echo "Pushed $IMAGE"
     ;;
 *)
-    echo "usage: bash ci/image.sh build|push" >&2
+    echo "usage: bash ci/image.sh tag|build|push" >&2
     exit 2
     ;;
 esac
