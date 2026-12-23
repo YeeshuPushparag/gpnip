@@ -10,7 +10,7 @@ servers have to be created by a person, since Jenkins cannot create itself.
 ## Decision
 
 1. **`modules/jenkins-ec2`**: one Amazon Linux 2023 `t3.medium`, 30 GB encrypted
-   gp3 disk, IMDSv2 only, in a public subnet. Docker, Java 17 and Jenkins are
+   gp3 disk, IMDSv2 only, in a public subnet. Docker, Java 21 and Jenkins are
    installed on first boot (`user_data.sh`).
 2. **No SSH, no inbound port.** Access is through Session Manager (console
    terminal, or CLI). The web page is reached by port forwarding; a single
@@ -40,3 +40,14 @@ anything but a showcase.
   environment; the first `terraform plan` and the first boot are the first checks.
 - Jenkins state (jobs, credentials) lives on the server disk. Destroying the
   server loses it; backups are not set up.
+
+## Correction (Step 18)
+
+The first version installed Java 17. Current Jenkins releases (2.580 at the time)
+require Java 21 and exit immediately on start with Java 17, which showed up as a
+502 from the load balancer. The server script now installs Java 21.
+
+Because the script runs only on a server's first boot, an already-built server is
+rebuilt rather than patched:
+
+    terraform apply -replace="module.jenkins.aws_instance.jenkins" -var budget_email=...
