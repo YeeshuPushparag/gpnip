@@ -16,26 +16,48 @@ modules under `modules/`.
 
 ## First time (from your machine)
 
-Needs Terraform 1.10 or newer and AWS credentials (`aws configure`).
+Needs Terraform 1.10 or newer and AWS credentials (`aws configure`) for a user
+that may create IAM roles. That user is used only for step 1.
 
-```bash
-# 1. State bucket, once
-cd terraform/bootstrap
+```powershell
+# 1. State bucket and the Terraform role, once (your own credentials)
+cd terraform\bootstrap
 terraform init
 terraform apply
-terraform output -raw backend_hcl > ../backend.hcl
+terraform output -raw backend_hcl | Out-File -Encoding ascii ..\backend.hcl
+terraform output -raw aws_config_profile
+```
 
-# 2. Everything else
+Step 1 prints a `[profile gpnip]` block. Add it to your AWS config file
+(`C:\Users\<you>\.aws\config`; `~/.aws/config` on Linux and macOS). It makes
+the `gpnip` profile assume the `gpnip-terraform` role.
+
+```powershell
+# 2. Everything else, through the role
+$env:AWS_PROFILE = "gpnip"
 cd ..
 terraform init -backend-config=backend.hcl
-terraform plan                                    # nothing is created yet
-terraform apply                                   # add -var budget_email=you@example.com for the cost alert
+terraform plan  -var budget_email=you@example.com
+terraform apply -var budget_email=you@example.com
 terraform output upload_command
 ```
 
-`backend.hcl` and `terraform.tfstate` files are git-ignored. The bootstrap step
-keeps its state in `bootstrap/terraform.tfstate` on your machine; that file only
-describes the state bucket, which has `prevent_destroy` set.
+Add `--profile gpnip` to the upload command so it uses the role too. Skip the
+email variable if you do not want the cost alert. `backend.hcl` and
+`terraform.tfstate` files are git-ignored.
+
+The bootstrap keeps its own state in `bootstrap/terraform.tfstate` on your
+machine (the state bucket cannot hold the state that creates it). It describes
+only the state bucket and the role, and both have protection or are cheap to
+recreate.
+
+## Roles
+
+- `gpnip-terraform`: runs all Terraform. Trusts the user who ran the bootstrap
+  and, later, the Jenkins server's role. It can touch only `gpnip-*` buckets and
+  budgets today; each new module adds the permissions it needs.
+- Each EC2 server (Jenkins, generator, Airflow) gets its own role when that
+  server is created.
 
 ## Later: Jenkins
 

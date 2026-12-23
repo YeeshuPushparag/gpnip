@@ -23,18 +23,23 @@ Auto Loader will read.
    is created once by `terraform/bootstrap/`, which uses local state.
    The first apply runs from a developer machine because Jenkins is itself
    created by this Terraform; afterwards Jenkins can run it.
-2. **`python -m simulation.upload`** copies a dataset folder to the bucket in the
+2. **Roles, not keys.** The bootstrap also creates the `gpnip-terraform` role
+   (trusts whoever ran it; Jenkins' instance role is added later), limited to
+   `gpnip-*` buckets and budgets. Terraform and the uploader run through it with
+   temporary credentials (`AWS_PROFILE=gpnip`). Every EC2 server gets its own
+   role when it is created. The user's own keys are used only for the bootstrap.
+3. **`python -m simulation.upload`** copies a dataset folder to the bucket in the
    same layout: `historical/<domain>/`, `labels/`, `runs/`, plus the world files
    under `historical/{customers,cards,merchants,terminals}/`.
-3. **Only complete batches** are uploaded, and the run summary goes last, so its
+4. **Only complete batches** are uploaded, and the run summary goes last, so its
    presence in S3 means the batch is complete there.
-4. **Checksums, not timestamps.** Each file is verified against the run summary
+5. **Checksums, not timestamps.** Each file is verified against the run summary
    before upload and stored with its SHA-256 as object metadata. Same checksum:
    skipped. Different checksum or no checksum: error. Batches are immutable.
-5. **Labels live outside `historical/`**, so an Auto Loader on `historical/`
+6. **Labels live outside `historical/`**, so an Auto Loader on `historical/`
    never ingests ground truth.
-6. Credentials come from the standard AWS setup; none are stored in the project.
-7. Tests use a fake S3 (`moto`), so they need no AWS account.
+7. Credentials come from the standard AWS setup; none are stored in the project.
+8. Tests use a fake S3 (`moto`), so they need no AWS account.
 
 ## Consequences
 

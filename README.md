@@ -69,7 +69,7 @@ practical. Output folders are git-ignored. See
 ```bash
 # one-time AWS setup: see terraform/README.md
 cd terraform && terraform apply
-cd .. && python -m simulation.upload --bucket gpnip-data-<account id> --out data
+cd .. && python -m simulation.upload --bucket gpnip-data-<account id> --profile gpnip --out data
 ```
 
 Only complete batches are uploaded, every file is checked against the checksum
