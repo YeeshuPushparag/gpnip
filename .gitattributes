@@ -1,0 +1,4 @@
+# Scripts and the pipeline file must keep Unix line endings (they run on Linux).
+*.sh text eol=lf
+Jenkinsfile text eol=lf
+Dockerfile text eol=lf

@@ -1,0 +1,41 @@
+# CI pipeline
+
+`Jenkinsfile` (project root) runs three stages on the Jenkins server:
+
+1. **Test**: `ci/run-tests.sh` runs all tests in a clean `python:3.12-slim` container.
+2. **Build image**: `ci/image.sh build` builds the generator image and runs a
+   200-transaction simulation inside it.
+3. **Push image** (branch `main` only): `ci/image.sh push` pushes it to the ECR
+   repository `gpnip-generator`, tagged with the 12-character git commit.
+
+There are no stored passwords or keys. The Jenkins server's own IAM role
+(`gpnip-jenkins`) has the ECR push permission.
+
+## One-time setup in Jenkins (the repo is public, so no credentials)
+
+1. Dashboard, **New Item**, name `gpnip`, type **Multibranch Pipeline**, OK.
+2. **Branch Sources**, Add source, **GitHub**.
+   Repository HTTPS URL: `https://github.com/YeeshuPushparag/gpnip`. Leave credentials empty.
+3. Leave the build configuration as "by Jenkinsfile". Under **Scan Multibranch
+   Pipeline Triggers**, tick "Periodically if not otherwise run" and pick 1 day
+   (a safety net in case a webhook is missed). Save.
+4. Jenkins scans the repository and builds `main`.
+
+## GitHub webhook (starts a build on every push)
+
+Repository on GitHub, **Settings, Webhooks, Add webhook**:
+
+- Payload URL: `https://gpnip-jenkins.pushparag.online/github-webhook/`
+  (keep the trailing slash)
+- Content type: `application/json`
+- Events: **Let me select individual events**, tick **Pushes** and **Pull requests**
+- Active: ticked
+
+GitHub shows a green tick under "Recent Deliveries" when Jenkins accepted it.
+
+## Trying the scripts by hand
+
+On the Jenkins server (Session Manager), inside a clone of the repository:
+
+    bash ci/run-tests.sh
+    bash ci/image.sh build
