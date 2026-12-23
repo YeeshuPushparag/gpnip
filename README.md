@@ -114,3 +114,18 @@ pytest
 
 See `docs/data-dictionary/` for entity relationships, the event schema and the
 transaction lifecycle.
+
+
+## CI pipeline
+
+Jenkins (`https://gpnip-jenkins.pushparag.online`) builds every push to GitHub
+using the `Jenkinsfile`:
+
+1. **Test**: the full test suite, in a clean Python container.
+2. **Build image**: builds the generator image and runs a small simulation in it.
+3. **Push image** (`main` only): pushes to the ECR repository `gpnip-generator`.
+
+The image tag is `src-` plus a hash of the files that go into the image, so a
+commit that changes only a README or a test pushes nothing new. The scripts are
+in `ci/`; see `ci/README.md` and `docs/decisions/0017-jenkins-pipeline.md` and
+`0018-image-tag-from-content.md`.
