@@ -1,5 +1,8 @@
 # CI pipeline
 
+This is the pipeline that runs on every push. The manual job for Kafka
+(`ci/platform.sh`) is described in `jenkins/README.md`.
+
 `Jenkinsfile` (project root) runs three stages on the Jenkins server:
 
 1. **Test**: `ci/run-tests.sh` runs all tests in a clean `python:3.12-slim` container.

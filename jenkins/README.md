@@ -1,0 +1,45 @@
+# The platform job (Kafka)
+
+`platform.Jenkinsfile` creates and destroys the MSK cluster in
+`terraform/platform/`. It is started by hand only. The other pipeline, the
+`Jenkinsfile` in the project root, tests and builds on every push.
+
+## One-time setup in Jenkins
+
+1. Dashboard, **New Item**, name `gpnip-platform`, type **Pipeline** (not
+   Multibranch), OK.
+2. **Triggers**: leave every box empty.
+3. **Pipeline**, Definition: **Pipeline script from SCM**. SCM: **Git**.
+   - Repository URL: `https://github.com/YeeshuPushparag/gpnip.git`, no credentials
+   - Branch Specifier: `*/main`
+   - Script Path: `jenkins/platform.Jenkinsfile`
+4. Save, then **Build Now**. The first build reads the parameters from the file and
+   runs `plan`, which changes nothing. From then on the button is called **Build
+   with Parameters**.
+
+## Use
+
+| ACTION | What it does | Asks first |
+|---|---|---|
+| `plan` | Shows what would change. Changes nothing. | no |
+| `apply` | Creates or updates the cluster and topics. **Billed until destroyed.** | yes |
+| `destroy` | Deletes the cluster with every event in it. | yes |
+
+`apply` and `destroy` stop at **Approve**. Read the log of the Plan stage, then
+approve or abort. No answer in 15 minutes aborts the build. What runs is exactly the
+plan you saw.
+
+Creating the cluster takes roughly 20 to 35 minutes. **Run `destroy` when you
+finish working**: MSK cannot be stopped.
+
+## If something goes wrong
+
+- **AccessDenied**: the role `gpnip-terraform-platform` lacks a permission. The
+  message names it; it goes in `terraform/bootstrap/platform.tf`.
+- **The apply failed half way**: what was created is recorded. Run `apply` again to
+  continue, or `destroy` to remove it.
+- **"Error acquiring the state lock"**: an earlier run was cut off. Make sure no
+  build is running, then delete `gpnip/platform.tfstate.tflock` from the state
+  bucket (S3 console, your own user).
+- **The build has an artifact `errored.tfstate`**: Terraform could not save its
+  state to S3. Keep that file; it is the only record of what was created.

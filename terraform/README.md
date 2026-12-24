@@ -118,7 +118,8 @@ Created by the main Terraform. It has no SSH key and no inbound port.
 
 `terraform/platform/` holds the MSK cluster `gpnip-kafka` and one topic per event
 domain (ADR 0022). **Do not apply it from your machine**: only Jenkins may use the
-role it needs, so it would be refused.
+role it needs, so it would be refused. Setting up and using the job:
+`jenkins/README.md`.
 
 - **Size:** 2 `kafka.t3.small` brokers with 10 GB each, in the private subnets.
 - **Access:** TLS with IAM login on port 9098, from the generator server only.

@@ -35,7 +35,8 @@ internet and until now could only push images.
 - Everything in the platform stack must be named `gpnip*` and its provider must
   set the default tag `stack = platform`.
 - The bootstrap is applied before the foundation.
-- One run lasts an hour at most, the AWS limit when one role switches to another.
+- Credentials last an hour at most, the AWS limit when one role switches to another.
+  Terraform renews them during a longer run.
 - Any job on the Jenkins server can switch to this role, so untrusted code must
   not run there. The repository is public: the multibranch job must not build pull
   requests from forks.
