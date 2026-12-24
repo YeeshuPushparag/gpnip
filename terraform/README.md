@@ -133,6 +133,14 @@ role it needs, so it would be refused. Setting up and using the job:
 - **Order:** the foundation must exist first. Destroy this stack before the
   foundation, because the brokers sit in its subnets.
 
+## Airflow stack (MWAA)
+
+`terraform/airflow/` holds the MWAA environment `gpnip-airflow` (`mw1.small`, one
+worker), two private subnets, a NAT gateway and the bucket with the workflows from
+`airflow/dags/` (ADR 0027). Like Kafka it is run only by Jenkins: `jenkins/README.md`.
+The role it runs with, `gpnip-airflow`, is in the foundation (`airflow-role.tf`).
+Cost: about $0.60 an hour at us-east-1 prices, until destroyed.
+
 ## Databricks access
 
 `databricks.tf` holds the role `gpnip-databricks`: it may read the `payment.*` topics

@@ -1,9 +1,11 @@
 """The two Terraform roles keep to their own side.
 
 ``gpnip-terraform`` (a person's machine) must not reach MSK, and
-``gpnip-terraform-platform`` (Jenkins) must not reach anything but MSK. Terraform
+``gpnip-terraform-platform`` (Jenkins) must not reach anything but
+Kafka, Airflow and the network they need. Terraform
 is not run here; the policies are read from the .tf files.
 """
+import re
 from pathlib import Path
 
 import hcl2
@@ -94,7 +96,7 @@ def test_jenkins_may_switch_to_the_platform_role_and_no_other():
 def test_the_platform_role_touches_only_its_own_services():
     services = {a.split(":")[0] for a in allowed(PLATFORM)}
 
-    assert services == {"s3", "kafka", "kafka-cluster", "iam", "kms", "ec2"}
+    assert services == {"s3", "kafka", "kafka-cluster", "airflow", "iam", "kms", "ec2"}
 
 
 def test_the_platform_role_never_reads_or_writes_messages():
@@ -105,12 +107,28 @@ def test_the_platform_role_never_reads_or_writes_messages():
 
 def test_the_platform_role_uses_only_its_own_state_file():
     for statement in PLATFORM:
-        if any(a.startswith("s3:") for a in statement["actions"]) and statement["sid"] != "ListStateBucket":
-            assert all("${local.platform_state_key}" in r for r in statement["resources"])
+        if statement["sid"] in ("OwnStateFile", "ReleaseStateLock"):
+            assert all(re.search(r"\$\{local\.(platform|airflow)_state_key\}", r)
+                       for r in statement["resources"])
+        elif statement["sid"] == "AirflowBucket":
+            assert all(":::gpnip-airflow-" in r for r in statement["resources"])
+        elif statement["sid"] != "ListStateBucket":
+            assert not any(a.startswith("s3:") for a in statement["actions"])
 
     assert by_sid(PLATFORM, "ListStateBucket")["actions"] == ["s3:ListBucket"]
-    (deletable,) = by_sid(PLATFORM, "ReleaseStateLock")["resources"]
-    assert deletable.endswith(".tflock")
+    assert all(r.endswith(".tflock") for r in by_sid(PLATFORM, "ReleaseStateLock")["resources"])
+
+
+def test_the_platform_role_hands_over_only_the_airflow_role():
+    passing = [s for s in PLATFORM if "iam:PassRole" in s["actions"]]
+
+    assert [s["resources"][0].rsplit("/", 1)[1] for s in passing] == ["gpnip-airflow"]
+    assert passing[0]["condition"][0]["variable"] == "iam:PassedToService"
+
+
+def test_network_changes_depend_on_the_stack_tag():
+    assert by_sid(PLATFORM, "CreateTaggedNetwork")["condition"][0]["variable"].startswith("aws:RequestTag/")
+    assert by_sid(PLATFORM, "ChangeOwnNetwork")["condition"][0]["variable"].startswith("aws:ResourceTag/")
 
 
 def test_everything_the_platform_role_can_do_anywhere_is_read_only():

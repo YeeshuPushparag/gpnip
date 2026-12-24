@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Terraform for the platform stack (Kafka), run by the manual Jenkins job.
+# Terraform for the stacks that Jenkins manages, run by its manual jobs. GPNIP_STACK says
+# which: terraform/platform (Kafka, the default) or terraform/airflow.
 #   bash ci/platform.sh plan plan|apply|public|destroy
 #                                show what would change; save it as tfplan if anything would
 #   bash ci/platform.sh run      carry out exactly the saved plan
@@ -10,7 +11,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TERRAFORM_IMAGE="hashicorp/terraform:1.14.9"
-STACK="terraform/platform"
+STACK="${GPNIP_STACK:-terraform/platform}"
+
+case "$STACK" in
+terraform/platform) NAME="Kafka" ;;
+terraform/airflow) NAME="Airflow" ;;
+*)
+    echo "error: unknown stack '$STACK'" >&2
+    exit 2
+    ;;
+esac
 
 account() {
     aws sts get-caller-identity --query Account --output text
@@ -18,11 +28,12 @@ account() {
 
 # --network host: the container needs the server's own address to read its role.
 # --user: files stay owned by Jenkins, so it can clean the workspace.
+# The whole project is visible, because the Airflow stack uploads airflow/dags.
 terraform() {
     docker run --rm --network host --user "$(id -u):$(id -g)" \
         -e HOME=/tmp -e TF_IN_AUTOMATION=1 -e TF_INPUT=0 \
         -e TF_VAR_platform_role_arn="$ROLE_ARN" \
-        -v "$PWD/$STACK":/stack -w /stack \
+        -v "$PWD":/project -w "/project/$STACK" \
         "$TERRAFORM_IMAGE" "$@"
 }
 
@@ -66,6 +77,11 @@ plan() {
     terraform validate -no-color
 
     # AWS turns public access on only for a cluster that is already there.
+    if [ "$1" = public ] && [ "$NAME" != Kafka ]; then
+        echo "error: 'public' is only for Kafka" >&2
+        exit 2
+    fi
+
     if [ "$1" = public ] && ! has_cluster; then
         echo "error: there is no Kafka cluster yet. Run this job with ACTION = apply first." >&2
         exit 1
@@ -110,9 +126,9 @@ run() {
         terraform apply -no-color -refresh-only -auto-approve >/dev/null
         echo
         terraform output -no-color
-        echo "The Kafka cluster is billed by the hour until you run this job with ACTION = destroy."
+        echo "$NAME is billed by the hour until you run this job with ACTION = destroy."
     else
-        echo "Everything in the platform stack is gone. Kafka is no longer billed."
+        echo "Everything in this stack is gone. $NAME is no longer billed."
     fi
 }
 

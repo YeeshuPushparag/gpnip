@@ -241,7 +241,7 @@ backend.hcl
 .databricks/
 
 # Files the platform job makes in its workspace
-terraform/platform/tfplan
-terraform/platform/plan.txt
-terraform/platform/summary.txt
+terraform/*/tfplan
+terraform/*/plan.txt
+terraform/*/summary.txt
 errored.tfstate

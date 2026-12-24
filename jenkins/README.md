@@ -36,7 +36,21 @@ private again. That is expected.
 Creating the cluster takes roughly 20 to 35 minutes. **Run `destroy` when you
 finish working**: MSK cannot be stopped.
 
-## If something goes wrong
+# The Airflow job (MWAA)
+
+`airflow.Jenkinsfile` does the same for Airflow in `terraform/airflow/`: the MWAA
+environment, its NAT gateway and its bucket of workflows. Set it up like the platform
+job, with the name `gpnip-airflow` and the script path `jenkins/airflow.Jenkinsfile`.
+The actions are `plan`, `apply` and `destroy`.
+
+- `apply` takes roughly 25 to 45 minutes. After a change in `airflow/dags`, `apply`
+  only uploads the changed files, which takes a minute.
+- **Run `destroy` at the end of the day**: MWAA cannot be stopped, and it costs far more
+  than Kafka. The run history is lost; workflows, settings and data are not.
+- To open Airflow: AWS console, Managed Apache Airflow, `gpnip-airflow`, Open Airflow UI.
+- Logs: CloudWatch, log groups `airflow-gpnip-airflow-*`. They stay after a destroy.
+
+## If something goes wrong (both jobs)
 
 - **AccessDenied**: the role `gpnip-terraform-platform` lacks a permission. The
   message names it; it goes in `terraform/bootstrap/platform.tf`.

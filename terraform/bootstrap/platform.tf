@@ -1,12 +1,15 @@
-# Role for the platform stack (MSK). Only the Jenkins server can switch to it, so
-# Kafka is created and destroyed through the manual Jenkins job and nowhere else.
+# Role for the stacks that are created and destroyed often: Kafka (terraform/platform)
+# and Airflow (terraform/airflow). Only the Jenkins server can switch to it, so both are
+# managed through their manual Jenkins jobs and nowhere else.
 locals {
   account_id         = data.aws_caller_identity.current.account_id
   platform_role_name = "gpnip-terraform-platform"
   platform_state_key = "gpnip/platform.tfstate"
+  airflow_state_key  = "gpnip/airflow.tfstate"
+  ec2_arn            = "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}"
 
-  # Every security group the platform stack creates carries this tag, and the role
-  # can change only groups that have it (so not the Jenkins or generator groups).
+  # Everything these stacks create in the network carries this tag, and the role can
+  # change only what has it (so not the Jenkins or generator groups, for example).
   platform_tag = { key = "stack", value = "platform" }
 }
 
@@ -38,7 +41,7 @@ resource "aws_iam_role" "platform" {
 }
 
 data "aws_iam_policy_document" "platform_permissions" {
-  # ---- Terraform state: this stack's file only ----
+  # ---- Terraform state: these two stacks' files only ----
 
   # Bucket-wide, because Terraform lists the bucket to see whether a state exists.
   # It shows file names, not contents.
@@ -54,14 +57,19 @@ data "aws_iam_policy_document" "platform_permissions" {
     resources = [
       "${aws_s3_bucket.state.arn}/${local.platform_state_key}",
       "${aws_s3_bucket.state.arn}/${local.platform_state_key}.tflock",
+      "${aws_s3_bucket.state.arn}/${local.airflow_state_key}",
+      "${aws_s3_bucket.state.arn}/${local.airflow_state_key}.tflock",
     ]
   }
 
   # Only the lock is ever deleted; the state itself cannot be.
   statement {
-    sid       = "ReleaseStateLock"
-    actions   = ["s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.state.arn}/${local.platform_state_key}.tflock"]
+    sid     = "ReleaseStateLock"
+    actions = ["s3:DeleteObject"]
+    resources = [
+      "${aws_s3_bucket.state.arn}/${local.platform_state_key}.tflock",
+      "${aws_s3_bucket.state.arn}/${local.airflow_state_key}.tflock",
+    ]
   }
 
   # ---- Kafka cluster, configuration and topics named gpnip* ----
@@ -216,16 +224,148 @@ data "aws_iam_policy_document" "platform_permissions" {
     resources = [
       "arn:aws:ec2:${var.region}:${local.account_id}:security-group/*",
       "arn:aws:ec2:${var.region}:${local.account_id}:security-group-rule/*",
+      "${local.ec2_arn}:elastic-ip/*",
+      "${local.ec2_arn}:natgateway/*",
+      "${local.ec2_arn}:route-table/*",
+      "${local.ec2_arn}:subnet/*",
     ]
 
     condition {
       test     = "StringEquals"
       variable = "ec2:CreateAction"
       values = [
+        "AllocateAddress",
         "AuthorizeSecurityGroupEgress",
         "AuthorizeSecurityGroupIngress",
+        "CreateNatGateway",
+        "CreateRouteTable",
         "CreateSecurityGroup",
+        "CreateSubnet",
       ]
+    }
+  }
+
+  # ---- Airflow (Amazon MWAA) ----
+
+  statement {
+    sid       = "AirflowEnvironment"
+    actions   = ["airflow:*"]
+    resources = ["arn:aws:airflow:${var.region}:${local.account_id}:environment/gpnip-*"]
+  }
+
+  # The bucket that holds the workflows, created and deleted with the environment.
+  statement {
+    sid     = "AirflowBucket"
+    actions = ["s3:*"]
+    resources = [
+      "arn:aws:s3:::gpnip-airflow-${local.account_id}",
+      "arn:aws:s3:::gpnip-airflow-${local.account_id}/*",
+    ]
+  }
+
+  # Hands Airflow the one role it runs with; cannot create or change roles.
+  statement {
+    sid       = "AirflowRole"
+    actions   = ["iam:PassRole"]
+    resources = ["arn:aws:iam::${local.account_id}:role/gpnip-airflow"]
+
+    condition {
+      test     = "StringLike"
+      variable = "iam:PassedToService"
+      values   = ["airflow.amazonaws.com", "airflow-env.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "AirflowServiceRole"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["arn:aws:iam::*:role/aws-service-role/airflow.amazonaws.com/*"]
+  }
+
+  # MWAA makes its own private endpoints with the caller's permission.
+  statement {
+    sid     = "AirflowEndpoints"
+    actions = ["ec2:CreateVpcEndpoint", "ec2:CreateNetworkInterface"]
+    resources = [
+      "${local.ec2_arn}:network-interface/*",
+      "${local.ec2_arn}:security-group/*",
+      "${local.ec2_arn}:subnet/*",
+      "${local.ec2_arn}:vpc-endpoint/*",
+      "${local.ec2_arn}:vpc/*",
+    ]
+  }
+
+  # ---- Airflow's own private subnets and NAT gateway ----
+
+  # As for security groups: the new thing must be tagged as ours...
+  statement {
+    sid = "CreateTaggedNetwork"
+    actions = [
+      "ec2:AllocateAddress",
+      "ec2:CreateNatGateway",
+      "ec2:CreateRouteTable",
+      "ec2:CreateSubnet",
+    ]
+    resources = [
+      "${local.ec2_arn}:elastic-ip/*",
+      "${local.ec2_arn}:natgateway/*",
+      "${local.ec2_arn}:route-table/*",
+      "${local.ec2_arn}:subnet/*",
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/${local.platform_tag.key}"
+      values   = [local.platform_tag.value]
+    }
+  }
+
+  # ...and what it is put into already exists.
+  statement {
+    sid       = "CreateNetworkInVpc"
+    actions   = ["ec2:CreateRouteTable", "ec2:CreateSubnet"]
+    resources = ["${local.ec2_arn}:vpc/*"]
+  }
+
+  statement {
+    sid       = "PlaceNatGateway"
+    actions   = ["ec2:CreateNatGateway"]
+    resources = ["${local.ec2_arn}:elastic-ip/*", "${local.ec2_arn}:subnet/*"]
+  }
+
+  # Taking an address off the gateway is checked against the gateway's network
+  # interface and against the address (below), and both must pass.
+  statement {
+    sid       = "ReleaseFromInterface"
+    actions   = ["ec2:DisassociateAddress"]
+    resources = ["${local.ec2_arn}:network-interface/*"]
+  }
+
+  statement {
+    sid = "ChangeOwnNetwork"
+    actions = [
+      "ec2:AssociateRouteTable",
+      "ec2:CreateRoute",
+      "ec2:DeleteNatGateway",
+      "ec2:DeleteRoute",
+      "ec2:DeleteRouteTable",
+      "ec2:DeleteSubnet",
+      "ec2:DisassociateAddress",
+      "ec2:DisassociateRouteTable",
+      "ec2:ModifySubnetAttribute",
+      "ec2:ReleaseAddress",
+    ]
+    resources = [
+      "${local.ec2_arn}:elastic-ip/*",
+      "${local.ec2_arn}:natgateway/*",
+      "${local.ec2_arn}:route-table/*",
+      "${local.ec2_arn}:subnet/*",
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/${local.platform_tag.key}"
+      values   = [local.platform_tag.value]
     }
   }
 }
