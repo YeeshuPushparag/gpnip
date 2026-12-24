@@ -125,7 +125,8 @@ def test_build_makes_the_image_and_runs_a_simulation_in_it(stubbed):
             "-t gpnip-generator:src-0123456789ab .") in calls
     assert any(c.startswith("docker run --rm gpnip-generator:src-0123456789ab simulation.run")
                for c in calls)
-    assert not any("push" in c for c in calls)
+    assert any(c.endswith("producers.publish --help") for c in calls)
+    assert not any(c.startswith("docker push") for c in calls)
 
 
 @needs_bash
@@ -178,6 +179,7 @@ def project(tmp_path):
         ".dockerignore": "tests\n",
         "requirements/generator.txt": "Faker\n",
         "simulation/run.py": "print(1)\n",
+        "producers/publish.py": "print(1)\n",
         "schemas/a.json": "{}\n",
         "README.md": "hello\n",
         "tests/test_a.py": "x = 1\n",
@@ -221,7 +223,7 @@ def test_tag_ignores_files_that_are_not_in_the_image(project, name):
 
 
 @needs_bash
-@pytest.mark.parametrize("name", ["simulation/run.py", "schemas/a.json", "Dockerfile",
+@pytest.mark.parametrize("name", ["simulation/run.py", "producers/publish.py", "schemas/a.json", "Dockerfile",
                                   ".dockerignore", "requirements/generator.txt"])
 def test_tag_changes_when_a_file_in_the_image_changes(project, name):
     tag, change = project

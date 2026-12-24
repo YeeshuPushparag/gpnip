@@ -23,12 +23,15 @@ or stored.
 | Fraud detection (rule-based scoring, signals, evaluation) | Done |
 | Risk-based authentication (OTP / 3-D Secure simulation) | Done (engine, events and authorization integration) |
 | Simulation driver (end-to-end run, JSONL dataset, reusable world) | Done |
-| Kafka producers, AWS, Airflow, Databricks | Planned |
+| AWS foundation (Terraform), Jenkins CI, S3 delivery | Done |
+| Kafka: MSK cluster (Terraform, manual Jenkins job), producer and check | Done (server commands follow) |
+| Airflow, Databricks | Planned |
 
 ## Repository layout
 
 ```text
 simulation/    payment simulator (entities, engines, lifecycle, reconciliation)
+producers/     sends a batch from S3 to Kafka, and checks that it arrived
 schemas/       canonical event contract (JSON Schema) and examples
 docs/          data dictionary and design decisions
 tests/         contract and integration tests
@@ -78,11 +81,26 @@ is safe to repeat. Different content under an existing key is an error: batches
 are never overwritten. Use `--dry-run` to preview. See `terraform/README.md` and
 `docs/decisions/0012-s3-upload-and-aws-foundation.md`.
 
+## Publishing to Kafka
+
+These run on the generator server, inside the VPC; the brokers are private.
+
+```bash
+python -m producers.publish --bucket gpnip-data-<account id> --batch 3 --rate 200
+python -m producers.check   --bucket gpnip-data-<account id> --batch 3
+```
+
+`publish` sends a batch from S3 oldest event first, one topic per domain
+(`payment.<domain>`), keyed by `transaction_id`, and succeeds only if Kafka confirmed
+every event. `check` reads the topics back and compares them with S3. Fraud labels are
+never sent. See `docs/decisions/0024-kafka-producer.md` and
+`docs/data-dictionary/kafka-messages.md`.
+
 ## Docker
 
 The generator runs in a container on the generator server. The image holds the
-simulator and the uploader only (`requirements/generator.txt`); no credentials,
-data or tests.
+simulator, the uploader and the Kafka producer (`requirements/generator.txt`); no
+credentials, data or tests.
 
 ```powershell
 docker build -t gpnip-generator .
@@ -90,10 +108,10 @@ docker run --rm -v "${PWD}/data:/data" gpnip-generator simulation.run --transact
 ```
 
 The entrypoint is `python -m`, so the first argument is the module
-(`simulation.run` or `simulation.upload`). On an EC2 server the uploader uses the
+(`simulation.run`, `simulation.upload`, `producers.publish`, ...). On an EC2 server the uploader uses the
 server's IAM role, so no keys are needed. Requirements are split per image under
-`requirements/` (`generator.txt`, `dev.txt`; producer and Airflow files follow
-with those phases). See `docs/decisions/0014-generator-container.md`.
+`requirements/` (`generator.txt`, `dev.txt`; an Airflow file follows with that
+phase). See `docs/decisions/0014-generator-container.md`.
 
 ## Running the tests
 

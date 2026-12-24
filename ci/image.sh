@@ -19,7 +19,7 @@ COMMIT="$(git rev-parse --short=12 HEAD)"
 # Everything the Dockerfile copies, plus the Dockerfile itself. ls-tree lists
 # each file's content hash, so editing a file changes the tag.
 TAG="src-$(git ls-tree -r HEAD -- Dockerfile .dockerignore \
-    requirements/generator.txt simulation schemas | git hash-object --stdin | cut -c1-12)"
+    requirements/generator.txt simulation producers schemas | git hash-object --stdin | cut -c1-12)"
 
 account() {
     aws sts get-caller-identity --query Account --output text
@@ -49,6 +49,10 @@ build)
     # Prove the image works: produce a small dataset, schema-checked, inside it.
     docker run --rm "${REPO}:${TAG}" simulation.run \
         --transactions 200 --schema-check sample --out /data
+
+    # And that the Kafka programs and their libraries load (no cluster needed).
+    docker run --rm "${REPO}:${TAG}" producers.publish --help >/dev/null
+    docker run --rm "${REPO}:${TAG}" producers.check --help >/dev/null
     ;;
 push)
     REGISTRY="$(account).dkr.ecr.${REGION}.amazonaws.com"

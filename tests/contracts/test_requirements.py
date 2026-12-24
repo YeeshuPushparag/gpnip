@@ -7,7 +7,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # import name -> package that provides it
 PACKAGE_OF = {"faker": "faker", "jsonschema": "jsonschema",
-              "boto3": "boto3", "botocore": "boto3"}
+              "boto3": "boto3", "botocore": "boto3",
+              "confluent_kafka": "confluent-kafka",
+              "aws_msk_iam_sasl_signer": "aws-msk-iam-sasl-signer-python"}
+
+# the project's own packages, all copied into the image
+OWN = {"simulation", "producers"}
 
 
 def requirement_names(path: Path) -> set[str]:
@@ -27,7 +32,7 @@ def requirement_names(path: Path) -> set[str]:
 def third_party_imports() -> set[str]:
     found = set()
 
-    for path in (ROOT / "simulation").rglob("*.py"):
+    for path in (p for package in sorted(OWN) for p in (ROOT / package).rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
                 modules = [a.name.split(".")[0] for a in node.names]
@@ -38,7 +43,7 @@ def third_party_imports() -> set[str]:
 
             found.update(
                 m for m in modules
-                if m not in sys.stdlib_module_names and m != "simulation"
+                if m not in sys.stdlib_module_names and m not in OWN
             )
 
     return found
@@ -82,6 +87,7 @@ def test_dockerfile_installs_only_generator_requirements():
     assert "pip install -r requirements/generator.txt" in text
     assert "dev.txt" not in text
     assert "COPY simulation/" in text and "COPY schemas/" in text
+    assert "COPY producers/" in text
 
 
 def test_dockerfile_runs_as_non_root_without_credentials():
@@ -101,5 +107,5 @@ def test_dockerignore_keeps_data_state_and_secrets_out_of_the_image():
 
 
 def test_the_files_the_dockerfile_copies_exist():
-    for relative in ("requirements/generator.txt", "simulation", "schemas/events"):
+    for relative in ("requirements/generator.txt", "simulation", "producers", "schemas/events"):
         assert (ROOT / relative).exists()

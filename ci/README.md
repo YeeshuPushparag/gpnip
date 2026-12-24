@@ -7,12 +7,12 @@ This is the pipeline that runs on every push. The manual job for Kafka
 
 1. **Test**: `ci/run-tests.sh` runs all tests in a clean `python:3.12-slim` container.
 2. **Build image**: `ci/image.sh build` builds the generator image and runs a
-   200-transaction simulation inside it. Skipped when ECR already has the tag.
+   200-transaction simulation inside it, and checks that the Kafka programs load. Skipped when ECR already has the tag.
 3. **Push image** (branch `main` only): `ci/image.sh push` pushes it to the ECR
    repository `gpnip-generator`.
 
 The image tag is `src-` plus a short hash of the files that go into the image
-(`simulation/`, `schemas/`, `requirements/generator.txt`, `Dockerfile`,
+(`simulation/`, `producers/`, `schemas/`, `requirements/generator.txt`, `Dockerfile`,
 `.dockerignore`). Tests run on every commit, but a commit that changes none of
 those files (a README, a test, the Jenkinsfile) has the same tag as before, so
 nothing is built or pushed; only the tests run. `bash ci/image.sh tag` prints the tag. The commit that

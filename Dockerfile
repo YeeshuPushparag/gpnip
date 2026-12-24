@@ -1,4 +1,4 @@
-# Generator image: runs the simulator and the S3 uploader.
+# Generator image: runs the simulator, the S3 uploader and the Kafka producer.
 #   docker build -t gpnip-generator .
 #   docker run --rm -v "${PWD}/data:/data" gpnip-generator simulation.run --transactions 5000 --out /data
 #   docker run --rm gpnip-generator simulation.upload --bucket <bucket> --out /data
@@ -17,6 +17,7 @@ COPY requirements/generator.txt requirements/generator.txt
 RUN pip install -r requirements/generator.txt
 
 COPY simulation/ simulation/
+COPY producers/ producers/
 COPY schemas/ schemas/
 
 # Run as an ordinary user; no credentials are baked into the image.

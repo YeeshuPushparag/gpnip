@@ -30,4 +30,5 @@ image built from the old `requirements.txt` would have failed.
   Docker daemon); the Dockerfile's contents and the requirements are tested, and
   the generator was run from a clean environment holding only
   `requirements/generator.txt`. The first `docker build` is the first full check.
+- Changed by ADR 0024: the producer uses this image too, not one of its own.
 - Image tags in ECR are immutable, so each build needs a new version tag.
