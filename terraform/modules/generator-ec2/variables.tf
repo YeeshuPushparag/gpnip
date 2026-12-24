@@ -51,3 +51,9 @@ variable "bucket_name" {
 variable "bucket_arn" {
   type = string
 }
+
+variable "kafka_cluster_name" {
+  description = "MSK cluster this server publishes to, created by terraform/platform."
+  type        = string
+  default     = "gpnip-kafka"
+}

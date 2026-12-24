@@ -148,6 +148,9 @@ sudo gpnip-generate --transactions 5000 --batches 2 --batch 4   # two more
 sudo GPNIP_TAG=src-abc123def456 gpnip-generate --transactions 5000 --batch 3
 sudo gpnip-upload                       # upload what is already on the disk
 sudo gpnip-upload --dry-run             # show what would be uploaded
+sudo gpnip-publish --batch 3 --rate 200 # send a batch from S3 to Kafka
+sudo gpnip-publish --batch 3 --dry-run  # show what would be sent
+sudo gpnip-check --batch 3              # compare Kafka with S3
 ```
 
 `gpnip-generate` does three things in order, with the server's own role (no keys):
@@ -161,16 +164,24 @@ sudo gpnip-upload --dry-run             # show what would be uploaded
    overwrite. If this step fails, the data stays on the disk: fix the cause and
    run `sudo gpnip-upload`.
 
-A batch is never overwritten, so each run needs a new `--batch N`. The role may
-pull images and write that bucket, nothing else.
+A batch is never overwritten, so each run needs a new `--batch N`.
 
-The two commands are written when the server first boots. Changing the script
+`gpnip-publish` and `gpnip-check` need the MSK cluster (Jenkins job
+`gpnip-platform`) and run through Docker Compose (ADR 0025).
+
+The role may pull images, read and write that bucket, and read and write the
+`payment.*` topics. It cannot create or delete topics.
+
+The commands are written when the server first boots. Changing the script
 in Terraform does not change a server that already exists; replace it (the data
 bucket keeps everything that was uploaded):
 
 ```bash
 terraform apply -replace="module.generator.aws_instance.generator" -var budget_email=you@example.com
 ```
+
+If a Kafka command says that `compose` is not a docker command, its download failed
+at first boot (`sudo tail -50 /var/log/cloud-init-output.log`); replace the server.
 
 - **Cost:** about $35 a month for `t3.medium` if left running, plus the 50 GB disk.
   Stop it from the console when you are not using it, or set

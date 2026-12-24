@@ -24,7 +24,7 @@ or stored.
 | Risk-based authentication (OTP / 3-D Secure simulation) | Done (engine, events and authorization integration) |
 | Simulation driver (end-to-end run, JSONL dataset, reusable world) | Done |
 | AWS foundation (Terraform), Jenkins CI, S3 delivery | Done |
-| Kafka: MSK cluster (Terraform, manual Jenkins job), producer and check | Done (server commands follow) |
+| Kafka: MSK cluster (Terraform, manual Jenkins job), producer and check, server commands | Done |
 | Airflow, Databricks | Planned |
 
 ## Repository layout
@@ -83,7 +83,8 @@ are never overwritten. Use `--dry-run` to preview. See `terraform/README.md` and
 
 ## Publishing to Kafka
 
-These run on the generator server, inside the VPC; the brokers are private.
+On the generator server, inside the VPC (the brokers are private), these are
+`sudo gpnip-publish --batch 3 --rate 200` and `sudo gpnip-check --batch 3`. They run:
 
 ```bash
 python -m producers.publish --bucket gpnip-data-<account id> --batch 3 --rate 200

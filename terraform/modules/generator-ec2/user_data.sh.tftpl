@@ -1,5 +1,5 @@
 #!/bin/bash
-# First boot: Docker and the gpnip-generate and gpnip-upload commands.
+# First boot: Docker and the gpnip-* commands (generate, upload, publish, check).
 set -euo pipefail
 
 dnf install -y docker
@@ -12,7 +12,7 @@ chown 10001:10001 /var/gpnip/data
 mkdir -p /usr/local/lib/gpnip
 
 cat > /usr/local/lib/gpnip/common.sh <<'COMMON'
-# Shared by gpnip-generate and gpnip-upload.
+# Shared by the gpnip-* commands.
 REGION=${region}
 REGISTRY=${registry}
 REPOSITORY=${repository}
@@ -54,7 +54,31 @@ gpnip_prepare() {
 gpnip_run() {
     docker run --rm -v "$DATA":/data "$IMAGE" "$@"
 }
+
+# Runs one service of compose.yml (publish or check).
+gpnip_compose() {
+    GPNIP_IMAGE="$IMAGE" docker compose --progress quiet \
+        -f /usr/local/lib/gpnip/compose.yml run --rm -T "$@"
+}
 COMMON
+
+# The Kafka programs. The image is pulled by gpnip_prepare, never by Compose.
+cat > /usr/local/lib/gpnip/compose.yml <<'COMPOSE'
+name: gpnip
+
+services:
+  publish:
+    image: $GPNIP_IMAGE
+    pull_policy: never
+    init: true
+    entrypoint: [python, -m, producers.publish, --bucket, ${bucket}, --region, ${region}, --cluster, ${cluster}]
+
+  check:
+    image: $GPNIP_IMAGE
+    pull_policy: never
+    init: true
+    entrypoint: [python, -m, producers.check, --bucket, ${bucket}, --region, ${region}, --cluster, ${cluster}]
+COMPOSE
 
 cat > /usr/local/bin/gpnip-generate <<'GENERATE'
 #!/bin/bash
@@ -97,3 +121,45 @@ gpnip_prepare
 gpnip_run simulation.upload --bucket "$BUCKET" --region "$REGION" --out /data "$@"
 UPLOAD
 chmod 755 /usr/local/bin/gpnip-upload
+
+cat > /usr/local/bin/gpnip-publish <<'PUBLISH'
+#!/bin/bash
+# Publish one batch from S3 to Kafka. Succeeds only if Kafka confirmed every event.
+#   sudo gpnip-publish --batch 3
+#   sudo gpnip-publish --batch 3 --rate 200    events per second (default 50, 0 = full speed)
+#   sudo gpnip-publish --batch 3 --dry-run     show the counts, send nothing
+# Publishing a batch again puts its events in Kafka again, with the same event_id.
+set -euo pipefail
+. /usr/local/lib/gpnip/common.sh
+
+gpnip_prepare
+gpnip_compose publish "$@"
+PUBLISH
+chmod 755 /usr/local/bin/gpnip-publish
+
+cat > /usr/local/bin/gpnip-check <<'CHECK'
+#!/bin/bash
+# Compare one batch in Kafka with the batch in S3, event by event. Changes nothing.
+#   sudo gpnip-check --batch 3
+set -euo pipefail
+. /usr/local/lib/gpnip/common.sh
+
+gpnip_prepare
+gpnip_compose check "$@"
+CHECK
+chmod 755 /usr/local/bin/gpnip-check
+
+# Docker Compose is not part of Amazon Linux's Docker package, so it comes from its
+# GitHub release: one fixed version, installed only if the checksum matches. Last, so
+# that generating and uploading work even if this download fails.
+COMPOSE_VERSION=v2.40.3
+COMPOSE_SHA256=dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
+PLUGINS=/usr/local/lib/docker/cli-plugins
+
+mkdir -p "$PLUGINS"
+curl -fsSL --retry 5 --retry-all-errors -o /tmp/docker-compose \
+    "https://github.com/docker/compose/releases/download/$COMPOSE_VERSION/docker-compose-linux-x86_64"
+echo "$COMPOSE_SHA256  /tmp/docker-compose" | sha256sum -c -
+install -m 755 /tmp/docker-compose "$PLUGINS/docker-compose"
+rm -f /tmp/docker-compose
+docker compose version

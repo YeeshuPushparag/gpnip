@@ -103,7 +103,8 @@ def test_the_generator_gets_the_repository_the_pipeline_pushes():
 
 TEMPLATE = (MODULES / "generator-ec2" / "user_data.sh.tftpl").read_text(encoding="utf-8")
 SAMPLE = {"region": "ap-south-1", "registry": "123456789012.dkr.ecr.ap-south-1.amazonaws.com",
-          "repository": "gpnip-generator", "bucket": "gpnip-data-123456789012"}
+          "repository": "gpnip-generator", "bucket": "gpnip-data-123456789012",
+          "cluster": "gpnip-kafka"}
 
 
 def render() -> str:
@@ -151,7 +152,7 @@ needs_bash = pytest.mark.skipif(
 
 
 @needs_bash
-@pytest.mark.parametrize("name", ["COMMON", "GENERATE", "UPLOAD"])
+@pytest.mark.parametrize("name", ["COMMON", "GENERATE", "UPLOAD", "PUBLISH", "CHECK"])
 def test_each_embedded_script_has_valid_shell_syntax(tmp_path, name):
     script = tmp_path / name
     script.write_text(embedded(name), encoding="utf-8")
@@ -160,15 +161,17 @@ def test_each_embedded_script_has_valid_shell_syntax(tmp_path, name):
     assert result.returncode == 0, result.stderr
 
 
-def test_the_start_up_script_installs_the_two_commands_and_their_library():
+def test_the_start_up_script_installs_the_commands_and_their_library():
     body = render()
 
     for path in ("/usr/local/lib/gpnip/common.sh", "/usr/local/bin/gpnip-generate",
-                 "/usr/local/bin/gpnip-upload"):
+                 "/usr/local/bin/gpnip-upload", "/usr/local/bin/gpnip-publish",
+                 "/usr/local/bin/gpnip-check", "/usr/local/lib/gpnip/compose.yml"):
         assert f"cat > {path} <<" in body
 
-    assert "chmod 755 /usr/local/bin/gpnip-generate" in body
-    assert "chmod 755 /usr/local/bin/gpnip-upload" in body
+    for command in ("generate", "upload", "publish", "check"):
+        assert f"chmod 755 /usr/local/bin/gpnip-{command}" in body
+
     assert "BUCKET=gpnip-data-123456789012" in body
 
 
@@ -184,6 +187,7 @@ case "$(basename "$0") $1" in
       describe-images) echo "${STUB_TAG-src-newest}" ;;
     esac ;;
   "docker login") cat > /dev/null ;;
+  "docker compose") echo "image $GPNIP_IMAGE" >> "$GPNIP_LOG"; exit "${STUB_COMPOSE-0}" ;;
   "docker run")
     if [ -n "${STUB_FAIL-}" ] && printf '%s' "$*" | grep -q -- "$STUB_FAIL"; then exit 1; fi ;;
 esac
@@ -192,7 +196,7 @@ esac
 
 @pytest.fixture
 def server(tmp_path):
-    """The two commands, installed in a temporary 'server' with stub tools."""
+    """The commands, installed in a temporary 'server' with stub tools."""
     lib = tmp_path / "lib"
     lib.mkdir()
     (lib / "common.sh").write_text(embedded("COMMON"), encoding="utf-8")
@@ -203,7 +207,8 @@ def server(tmp_path):
         (tools / name).write_text(STUB, encoding="utf-8")
         (tools / name).chmod(0o755)
 
-    for name, marker in (("gpnip-generate", "GENERATE"), ("gpnip-upload", "UPLOAD")):
+    for name, marker in (("gpnip-generate", "GENERATE"), ("gpnip-upload", "UPLOAD"),
+                         ("gpnip-publish", "PUBLISH"), ("gpnip-check", "CHECK")):
         text = embedded(marker).replace("/usr/local/lib/gpnip", str(lib))
         (tools / name).write_text(text, encoding="utf-8")
         (tools / name).chmod(0o755)
@@ -294,6 +299,110 @@ def test_the_registry_password_goes_through_stdin_and_never_the_command_line(ser
 
     assert "secret-token" not in log
     assert "docker login --username AWS --password-stdin" in log
+
+
+# ---- the Kafka commands, run through Docker Compose ----
+
+def compose_service(name: str) -> str:
+    return embedded("COMPOSE").split(f"\n  {name}:\n")[1].split("\n\n")[0]
+
+
+@needs_bash
+@pytest.mark.parametrize("command", ["publish", "check"])
+def test_kafka_commands_run_their_service_with_the_pulled_image(server, tmp_path, command):
+    result, runs = server(f"gpnip-{command}", "--batch", "3")
+    log = (tmp_path / "log").read_text().splitlines()
+    image = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/gpnip-generator:src-newest"
+
+    assert result.returncode == 0, result.stderr
+    assert runs == []  # Compose starts it, not docker run
+    assert log[-3] == f"docker pull {image}"
+    assert log[-2].endswith(f"compose.yml run --rm -T {command} --batch 3")
+    assert log[-1] == f"image {image}"
+
+
+@needs_bash
+@pytest.mark.parametrize("command", ["publish", "check"])
+def test_a_failing_kafka_program_fails_the_command(server, command):
+    result, _ = server(f"gpnip-{command}", "--batch", "3", STUB_COMPOSE="1")
+
+    assert result.returncode == 1
+
+
+@pytest.mark.parametrize("name", ["publish", "check"])
+def test_each_service_starts_a_program_that_exists_with_options_it_knows(name):
+    service = compose_service(name)
+    entrypoint = re.search(r"entrypoint: \[(.+)\]", service).group(1).split(", ")
+    program, options = entrypoint[2], entrypoint[3:]
+
+    assert entrypoint[:2] == ["python", "-m"]
+    assert (ROOT / (program.replace(".", "/") + ".py")).is_file()
+
+    from producers.options import build_parser
+    args = build_parser(program, "").parse_args([*options, "--batch", "3"])
+    assert (args.bucket, args.region, args.cluster) == (
+        SAMPLE["bucket"], SAMPLE["region"], SAMPLE["cluster"])
+    assert "image: $GPNIP_IMAGE" in service and "pull_policy: never" in service
+
+
+def test_compose_is_one_fixed_version_checked_before_it_is_installed_and_last():
+    body = render()
+
+    assert re.search(r"COMPOSE_VERSION=v\d+\.\d+\.\d+\n", body)
+    assert re.search(r"COMPOSE_SHA256=[0-9a-f]{64}\n", body)
+    # a failed download must not stop the other commands from being written
+    order = [body.index(text) for text in (
+        "chmod 755 /usr/local/bin/gpnip-check", "curl -fsSL", "sha256sum -c -", "install -m 755")]
+    assert order == sorted(order)
+
+
+def generator_kafka_policy() -> dict:
+    documents = [block["aws_iam_policy_document"] for block in _hcl("generator-ec2")["data"]
+                 if "aws_iam_policy_document" in block]
+    (policy,) = [d["kafka"] for d in documents if "kafka" in d]
+
+    return {s["sid"]: s for s in policy["statement"]}
+
+
+def _hcl(module: str) -> dict:
+    def clean(value):
+        if isinstance(value, str):
+            return value.strip('"')
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        if isinstance(value, dict):
+            return {clean(k): clean(v) for k, v in value.items()}
+        return value
+
+    return clean(parse(MODULES / module))
+
+
+def test_generator_role_can_use_the_payment_topics_and_not_manage_them():
+    policy = generator_kafka_policy()
+    actions = {a for s in policy.values() for a in s["actions"]}
+
+    assert {"kafka-cluster:Connect", "kafka-cluster:WriteDataIdempotently", "kafka-cluster:WriteData",
+            "kafka-cluster:ReadData", "kafka-cluster:DescribeTopic", "kafka-cluster:AlterGroup",
+            "kafka-cluster:DescribeGroup", "kafka:ListClustersV2", "kafka:GetBootstrapBrokers"} <= actions
+
+    for word in ("*", "CreateTopic", "DeleteTopic", "AlterTopic", "AlterCluster", "DeleteCluster"):
+        assert not [a for a in actions if word in a], word
+
+    (topics,) = policy["PaymentTopics"]["resources"]
+    assert topics.endswith(":topic/${var.kafka_cluster_name}/*/payment.*")
+    assert [sid for sid, s in policy.items() if "*" in s["resources"]] == ["FindBrokers"]
+
+
+def test_generator_role_covers_the_names_the_programs_use():
+    from producers.check import READING
+    from producers.options import build_parser
+
+    (group,) = generator_kafka_policy()["CheckGroup"]["resources"]
+    variables = (MODULES / "generator-ec2" / "variables.tf").read_text(encoding="utf-8")
+    cluster = re.search(r'"kafka_cluster_name".*?default\s+= "([^"]+)"', variables, re.S).group(1)
+
+    assert group.endswith("/" + READING["group.id"])
+    assert cluster == build_parser("x", "").get_default("cluster") == SAMPLE["cluster"]
 
 
 # ---- the generator's permissions cover what the uploader does ----
