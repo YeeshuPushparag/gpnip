@@ -12,6 +12,7 @@ terraform/
     jenkins-alb/      HTTPS address for Jenkins: ALB, certificate, Route53 record
     generator-ec2/    Generator server (t3.medium): runs the ECR image, uploads to S3
   main.tf  variables.tf  outputs.tf  versions.tf  backend.tf
+  platform/           Kafka (MSK) and its topics: own state, run only by Jenkins
 ```
 
 One environment only (no dev/prod split): the project reuses a single set of
@@ -112,6 +113,23 @@ Created by the main Terraform. It has no SSH key and no inbound port.
 - **Cost:** about $55 a month if left running (server, 30 GB disk, public address and about $20 for the load balancer).
   `-var jenkins_running=false` and `terraform apply` stops the compute charge;
   the disk and address are still billed.
+
+## Platform stack (Kafka)
+
+`terraform/platform/` holds the MSK cluster `gpnip-kafka` and one topic per event
+domain (ADR 0022). **Do not apply it from your machine**: only Jenkins may use the
+role it needs, so it would be refused.
+
+- **Size:** 2 `kafka.t3.small` brokers with 10 GB each, in the private subnets.
+- **Access:** TLS with IAM login on port 9098, from the generator server only.
+- **Topics:** `payment.authorizations`, `payment.clearing`, `payment.settlements`,
+  `payment.refunds`, `payment.disputes`, `payment.fraud-signals`; 3 partitions, 2
+  copies, 7 days.
+- **Cost:** roughly $0.10 an hour, about $2.20 a day, at us-east-1 prices (check
+  Mumbai's in the AWS pricing calculator). It cannot be stopped, only destroyed:
+  destroy it when you finish working. The events can be published again from S3.
+- **Order:** the foundation must exist first. Destroy this stack before the
+  foundation, because the brokers sit in its subnets.
 
 ## Generator server
 

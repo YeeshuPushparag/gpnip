@@ -1,0 +1,7 @@
+# What the Jenkins job passes to: terraform init -backend-config=backend.hcl
+bucket = "gpnip-tfstate-<account id>"
+
+assume_role = {
+  role_arn     = "arn:aws:iam::<account id>:role/gpnip-terraform-platform"
+  session_name = "gpnip-platform-state"
+}
