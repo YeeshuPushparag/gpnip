@@ -73,3 +73,15 @@ variable "generator_running" {
   type        = bool
   default     = true
 }
+
+variable "databricks_external_id" {
+  description = "External id of the Databricks service credential gpnip_kafka. 0000 lets nobody in."
+  type        = string
+  default     = "0000"
+}
+
+variable "databricks_principal_arn" {
+  description = "Databricks' own role that uses the credential (the same for every AWS commercial account)."
+  type        = string
+  default     = "arn:aws:iam::414351767826:role/unity-catalog-prod-UCMasterRole-14S5ZJVKOTYTL"
+}

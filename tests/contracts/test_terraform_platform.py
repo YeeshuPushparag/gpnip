@@ -100,12 +100,25 @@ def test_clients_log_in_with_iam_over_tls_and_nothing_else():
     assert transit["client_broker"] == "TLS"
 
 
-def test_only_the_generator_server_reaches_the_brokers():
-    (rule,) = resource("main.tf", "aws_security_group")["ingress"]
+def test_only_the_generator_server_reaches_the_brokers_by_default():
+    group = resource("main.tf", "aws_security_group")
+    (rule,) = group["ingress"]
 
     assert (int(rule["from_port"]), int(rule["to_port"])) == (9098, 9098)
     assert [g.strip("${}") for g in rule["security_groups"]] == ["data.aws_security_group.generator.id"]
     assert "cidr_blocks" not in rule and "ipv6_cidr_blocks" not in rule
+
+    # the only other rule exists only while public access is on
+    (extra,) = group["dynamic"]
+    assert "var.public_access ?" in extra["ingress"]["for_each"]
+    (content,) = extra["ingress"]["content"]
+    assert (int(content["from_port"]), int(content["to_port"])) == (9198, 9198)
+
+
+def test_public_access_is_off_unless_it_is_asked_for():
+    assert default("public_access") in (False, "false")
+    (access,) = CLUSTER["broker_node_group_info"][0]["connectivity_info"][0]["public_access"]
+    assert re.search(r'var\.public_access \? "SERVICE_PROVIDED_EIPS" : "DISABLED"', access["type"])
 
 
 def test_names_are_ones_the_jenkins_role_may_manage():
@@ -144,5 +157,5 @@ def test_the_foundation_names_what_this_stack_looks_up():
     generator = (TERRAFORM / "modules" / "generator-ec2" / "main.tf").read_text(encoding="utf-8")
 
     assert 'Name = "${var.name}-vpc"' in networking
-    assert 'Name = "${var.name}-private-${' in networking
+    assert 'Name = "${var.name}-public-${' in networking
     assert re.search(r'name\s+= "\$\{var\.name\}-generator"', generator)

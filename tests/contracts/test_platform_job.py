@@ -33,7 +33,7 @@ def test_the_job_never_starts_by_itself():
 def test_the_default_action_changes_nothing():
     choices = re.search(r"choices: \[([^\]]+)\]", JOB).group(1)
 
-    assert re.findall(r"'(\w+)'", choices) == ["plan", "apply", "destroy"]
+    assert re.findall(r"'(\w+)'", choices) == ["plan", "apply", "public", "destroy"]
 
 
 def test_nothing_runs_before_the_approval():
@@ -132,6 +132,26 @@ def test_apply_and_plan_make_the_same_plan_and_destroy_a_destroying_one(job):
 
 
 @needs_bash
+def test_public_asks_for_public_access_and_nothing_else_does(job):
+    result, calls = job("plan", "public")
+
+    assert result.returncode == 0, result.stderr
+    assert calls[-1].startswith("plan ") and "-var public_access=true" in calls[-1]
+
+    for action in ("plan", "apply", "destroy"):
+        assert not any("public_access" in call for call in job("plan", action)[1])
+
+
+@needs_bash
+def test_public_needs_a_cluster_that_exists(job):
+    result, calls = job("plan", "public", STUB_STATE="aws_security_group.kafka")
+
+    assert result.returncode == 1
+    assert "ACTION = apply first" in result.stderr
+    assert not any(call.startswith("plan ") for call in calls)
+
+
+@needs_bash
 def test_nothing_to_change_leaves_no_plan_so_the_job_does_not_ask(job):
     result, _ = job("plan", "apply", STUB_PLAN="0")
 
@@ -179,6 +199,9 @@ def test_run_carries_out_the_saved_plan_and_says_it_is_billed(job):
     assert result.returncode == 0, result.stderr
     assert calls[0] == "apply -no-color tfplan"
     assert "billed by the hour" in result.stdout
+    # the second one only reads the new broker addresses into the state
+    assert [c for c in calls[1:] if c.startswith("apply")] == [
+        "apply -no-color -refresh-only -auto-approve"]
 
 
 @needs_bash

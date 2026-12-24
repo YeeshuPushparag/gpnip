@@ -1,0 +1,3 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. Terraform reads it by itself.
+budget_email           = "you@example.com"
+databricks_external_id = "0000" # docs/operations/databricks-kafka.md

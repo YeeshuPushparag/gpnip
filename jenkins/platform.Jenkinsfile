@@ -6,8 +6,8 @@ pipeline {
     agent any
 
     parameters {
-        choice(name: 'ACTION', choices: ['plan', 'apply', 'destroy'],
-               description: 'plan shows what would change and changes nothing. apply creates or updates the cluster (billed until destroyed). destroy deletes it with all its events. apply and destroy wait for your approval.')
+        choice(name: 'ACTION', choices: ['plan', 'apply', 'public', 'destroy'],
+               description: 'plan shows what would change and changes nothing. apply creates the cluster (billed until destroyed), or makes a public one private again. public lets Databricks reach an existing cluster. destroy deletes it with all its events. All but plan wait for your approval.')
     }
 
     options {

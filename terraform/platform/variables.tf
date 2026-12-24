@@ -41,3 +41,9 @@ variable "topic_retention_hours" {
   type        = number
   default     = 168
 }
+
+variable "public_access" {
+  description = "Lets clients outside the VPC (Databricks) reach the brokers. Only for a cluster that already exists."
+  type        = bool
+  default     = false
+}

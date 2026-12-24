@@ -1,6 +1,6 @@
 # ADR 0022 — The Kafka cluster and its topics
 
-Status: accepted
+Status: accepted (points 1 and 3 changed by ADR 0026: public subnets, optional public access)
 
 ## Context
 

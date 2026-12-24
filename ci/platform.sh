@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Terraform for the platform stack (Kafka), run by the manual Jenkins job.
-#   bash ci/platform.sh plan plan|apply|destroy
+#   bash ci/platform.sh plan plan|apply|public|destroy
 #                                show what would change; save it as tfplan if anything would
 #   bash ci/platform.sh run      carry out exactly the saved plan
 #
@@ -35,14 +35,21 @@ prepare() {
     sed "s/<account id>/${account_id}/" "$STACK/backend.hcl.example" >"$STACK/backend.hcl"
 }
 
+has_cluster() {
+    local resources
+    resources="$(terraform state list)"
+    grep -qx 'aws_msk_cluster.this' <<<"$resources"
+}
+
 plan() {
     local options=()
 
     case "$1" in
     plan | apply) ;;
+    public) options=(-var public_access=true) ;;
     destroy) options=(-destroy) ;;
     *)
-        echo "error: unknown action '$1' (plan, apply or destroy)" >&2
+        echo "error: unknown action '$1' (plan, apply, public or destroy)" >&2
         exit 2
         ;;
     esac
@@ -57,6 +64,12 @@ plan() {
     rm -f "$STACK/tfplan" "$STACK/plan.txt" "$STACK/summary.txt"
     terraform init -no-color -backend-config=backend.hcl
     terraform validate -no-color
+
+    # AWS turns public access on only for a cluster that is already there.
+    if [ "$1" = public ] && ! has_cluster; then
+        echo "error: there is no Kafka cluster yet. Run this job with ACTION = apply first." >&2
+        exit 1
+    fi
 
     # Exit code 0: nothing to change. 1: error. 2: there are changes.
     local code=0
@@ -92,6 +105,9 @@ run() {
     rm -f "$STACK/tfplan"
 
     if [ -n "$(terraform state list)" ]; then
+        # Changing the access gives the brokers new addresses, which are known only
+        # afterwards. This reads them into the state and changes nothing in AWS.
+        terraform apply -no-color -refresh-only -auto-approve >/dev/null
         echo
         terraform output -no-color
         echo "The Kafka cluster is billed by the hour until you run this job with ACTION = destroy."
@@ -104,7 +120,7 @@ case "${1:-}" in
 plan) plan "${2:-}" ;;
 run) run ;;
 *)
-    echo "usage: bash ci/platform.sh plan plan|apply|destroy, or: run" >&2
+    echo "usage: bash ci/platform.sh plan plan|apply|public|destroy, or: run" >&2
     exit 2
     ;;
 esac

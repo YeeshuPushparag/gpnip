@@ -121,8 +121,9 @@ domain (ADR 0022). **Do not apply it from your machine**: only Jenkins may use t
 role it needs, so it would be refused. Setting up and using the job:
 `jenkins/README.md`.
 
-- **Size:** 2 `kafka.t3.small` brokers with 10 GB each, in the private subnets.
-- **Access:** TLS with IAM login on port 9098, from the generator server only.
+- **Size:** 2 `kafka.t3.small` brokers with 10 GB each, in the public subnets.
+- **Access:** TLS with IAM login, always. Port 9098 from the generator server; port
+  9198 from anywhere, only after the job's action `public` (for Databricks, ADR 0026).
 - **Topics:** `payment.authorizations`, `payment.clearing`, `payment.settlements`,
   `payment.refunds`, `payment.disputes`, `payment.fraud-signals`; 3 partitions, 2
   copies, 7 days.
@@ -131,6 +132,17 @@ role it needs, so it would be refused. Setting up and using the job:
   destroy it when you finish working. The events can be published again from S3.
 - **Order:** the foundation must exist first. Destroy this stack before the
   foundation, because the brokers sit in its subnets.
+
+## Databricks access
+
+`databricks.tf` holds the role `gpnip-databricks`: it may read the `payment.*` topics
+and nothing else. Databricks switches to it through a Unity Catalog service credential.
+Set-up: `docs/operations/databricks-kafka.md`.
+
+Your own values go in `terraform/terraform.tfvars` (git-ignored; copy
+`terraform.tfvars.example`). Terraform reads it by itself, so `-var budget_email=...` is
+no longer needed. Keep the file: without `databricks_external_id` the next apply would
+lock Databricks out.
 
 ## Generator server
 

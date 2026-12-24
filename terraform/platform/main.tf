@@ -10,13 +10,15 @@ data "aws_vpc" "this" {
   tags = { Name = "${var.name}-vpc" }
 }
 
-data "aws_subnets" "private" {
+# Public subnets, because MSK allows public access only there. The brokers still have
+# private addresses only until public_access is turned on (ADR 0026).
+data "aws_subnets" "public" {
   filter {
     name   = "vpc-id"
     values = [data.aws_vpc.this.id]
   }
 
-  tags = { Name = "${var.name}-private-*" }
+  tags = { Name = "${var.name}-public-*" }
 }
 
 data "aws_security_group" "generator" {
@@ -30,7 +32,7 @@ data "aws_security_group" "generator" {
 # by hand in the console is removed at the next apply.
 resource "aws_security_group" "kafka" {
   name        = "${var.name}-kafka"
-  description = "Kafka brokers. Only the generator server may connect."
+  description = "Kafka brokers"
   vpc_id      = data.aws_vpc.this.id
 
   ingress {
@@ -39,6 +41,20 @@ resource "aws_security_group" "kafka" {
     from_port       = 9098
     to_port         = 9098
     security_groups = [data.aws_security_group.generator.id]
+  }
+
+  # Databricks Free Edition has no fixed addresses, so the port is open to all while
+  # public access is on. Kafka still refuses everyone without an allowed IAM role.
+  dynamic "ingress" {
+    for_each = var.public_access ? [1] : []
+
+    content {
+      description = "Kafka with IAM login over TLS, public access"
+      protocol    = "tcp"
+      from_port   = 9198
+      to_port     = 9198
+      cidr_blocks = ["0.0.0.0/0"]
+    }
   }
 
   tags = { Name = "${var.name}-kafka" }
@@ -76,8 +92,16 @@ resource "aws_msk_cluster" "this" {
 
   broker_node_group_info {
     instance_type   = var.broker_instance_type
-    client_subnets  = sort(data.aws_subnets.private.ids)
+    client_subnets  = sort(data.aws_subnets.public.ids)
     security_groups = [aws_security_group.kafka.id]
+
+    # AWS refuses this while a cluster is being created, so it is a second step: the
+    # job's action "public" (ci/platform.sh).
+    connectivity_info {
+      public_access {
+        type = var.public_access ? "SERVICE_PROVIDED_EIPS" : "DISABLED"
+      }
+    }
 
     storage_info {
       ebs_storage_info {
@@ -110,8 +134,8 @@ resource "aws_msk_cluster" "this" {
 
   lifecycle {
     precondition {
-      condition     = length(data.aws_subnets.private.ids) == 2
-      error_message = "Expected the foundation's two private subnets. Apply terraform/ first."
+      condition     = length(data.aws_subnets.public.ids) == 2
+      error_message = "Expected the foundation's two public subnets. Apply terraform/ first."
     }
   }
 }

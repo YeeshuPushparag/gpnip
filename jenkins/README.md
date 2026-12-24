@@ -22,12 +22,16 @@
 | ACTION | What it does | Asks first |
 |---|---|---|
 | `plan` | Shows what would change. Changes nothing. | no |
-| `apply` | Creates or updates the cluster and topics. **Billed until destroyed.** | yes |
+| `apply` | Creates or updates the cluster and topics, reachable only inside the VPC. **Billed until destroyed.** | yes |
+| `public` | Lets Databricks reach a cluster that already exists. `apply` turns it off again. | yes |
 | `destroy` | Deletes the cluster with every event in it. | yes |
 
-`apply` and `destroy` stop at **Approve**. Read the log of the Plan stage, then
+Everything except `plan` stops at **Approve**. Read the log of the Plan stage, then
 approve or abort. No answer in 15 minutes aborts the build. What runs is exactly the
 plan you saw.
+
+While the cluster is public, `plan` shows 2 changes: what `apply` would do to make it
+private again. That is expected.
 
 Creating the cluster takes roughly 20 to 35 minutes. **Run `destroy` when you
 finish working**: MSK cannot be stopped.
