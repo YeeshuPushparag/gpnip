@@ -32,8 +32,8 @@ databricks_external_id = "<the external id>"
 If the printed principal differs from the default of `databricks_principal_arn` in
 `terraform/variables.tf`, add that line too. Then `terraform apply` in `terraform/`.
 
-The external id belongs to this one credential. If the credential is deleted and
-created again, repeat steps 1 and 2.
+In our workspace every credential got the same external id. If a credential is created
+again, compare the printed id with `terraform.tfvars`; repeat step 2 if it changed.
 
 ## Every time a cluster is created
 

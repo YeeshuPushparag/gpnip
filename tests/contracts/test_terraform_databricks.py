@@ -52,7 +52,33 @@ def test_only_our_databricks_credential_and_the_role_itself_can_use_it():
 
     (itself,) = trust["Itself"]["condition"]
     assert (itself["test"], itself["variable"]) == ("ArnEquals", "aws:PrincipalArn")
-    assert "local.databricks_role_arn" in itself["values"][0]
+    assert "each.value" in itself["values"][0]
+
+
+def test_the_s3_role_only_reads_the_historical_files():
+    policy = POLICIES["databricks_s3"]
+
+    assert {a for s in policy.values() for a in s["actions"]} == {
+        "sts:AssumeRole", "s3:GetBucketLocation", "s3:ListBucket", "s3:GetObject"}
+    assert [r.split("}")[-1] for r in policy["ReadHistorical"]["resources"]] == ["/historical/*"]
+
+    (condition,) = policy["ListHistorical"]["condition"]
+    assert condition["variable"] == "s3:prefix"
+    assert condition["values"] == ["historical", "historical/*"]
+
+
+def test_the_files_databricks_needs_are_where_the_role_may_read():
+    from simulation.upload.s3 import MANIFEST_KEY, WORLD_FILES, world_key
+
+    assert all(world_key(name).startswith("historical/") for name in WORLD_FILES)
+    assert not MANIFEST_KEY.startswith("historical/")
+
+
+def test_each_role_trusts_itself_and_not_the_other():
+    text = (TERRAFORM / "databricks.tf").read_text(encoding="utf-8")
+
+    assert re.search(r'"databricks" \{\n  name .*\n  assume_role_policy = .*databricks_trust\["kafka"\]', text)
+    assert re.search(r'"databricks_s3" \{\n  name .*\n  assume_role_policy = .*databricks_trust\["s3"\]', text)
 
 
 def test_the_external_id_is_never_committed():
@@ -63,7 +89,9 @@ def test_the_external_id_is_never_committed():
 
 
 def test_the_guide_uses_the_names_terraform_creates():
-    assert 'databricks_role_name = "gpnip-databricks"' in (TERRAFORM / "databricks.tf").read_text(encoding="utf-8")
+    text = (TERRAFORM / "databricks.tf").read_text(encoding="utf-8")
+    assert re.search(r'databricks_role_name\s+= "gpnip-databricks"', text)
+    assert re.search(r'databricks_s3_role_name\s+= "gpnip-databricks-s3"', text)
     assert "role/gpnip-databricks" in GUIDE
     assert GUIDE.count("gpnip_kafka") >= 2
     assert "bootstrap_brokers_public" in (TERRAFORM / "platform" / "outputs.tf").read_text(encoding="utf-8")

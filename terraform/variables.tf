@@ -75,7 +75,7 @@ variable "generator_running" {
 }
 
 variable "databricks_external_id" {
-  description = "External id of the Databricks service credential gpnip_kafka. 0000 lets nobody in."
+  description = "External id our Databricks credentials use (the same for gpnip_kafka and gpnip_s3). 0000 lets nobody in."
   type        = string
   default     = "0000"
 }

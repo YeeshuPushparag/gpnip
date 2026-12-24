@@ -139,6 +139,9 @@ role it needs, so it would be refused. Setting up and using the job:
 and nothing else. Databricks switches to it through a Unity Catalog service credential.
 Set-up: `docs/operations/databricks-kafka.md`.
 
+The role `gpnip-databricks-s3` may read the files under `historical/` in the data
+bucket, through a storage credential. Set-up: `docs/operations/databricks-s3.md`.
+
 Your own values go in `terraform/terraform.tfvars` (git-ignored; copy
 `terraform.tfvars.example`). Terraform reads it by itself, so `-var budget_email=...` is
 no longer needed. Keep the file: without `databricks_external_id` the next apply would
