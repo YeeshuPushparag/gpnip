@@ -2,7 +2,7 @@
 
 ```text
 terraform/
-  bootstrap/          one-time: the bucket that stores Terraform state
+  bootstrap/          your own credentials: state bucket and the two Terraform roles
   modules/
     s3/               data lake bucket (private, encrypted, versioned, TLS-only)
     budget/           monthly cost alert (AWS Billing emails you)
@@ -52,27 +52,32 @@ email variable if you do not want the cost alert. `backend.hcl` and
 `terraform.tfstate` files are git-ignored.
 
 State is stored as `gpnip/foundation.tfstate`: the foundation stack, built by the
-`gpnip-terraform` role from a developer machine. The later platform stack (MSK,
-generator, Airflow), built by Jenkins, will get its own `gpnip/platform.tfstate`.
+`gpnip-terraform` role from a developer machine. The platform stack (MSK), built
+only by Jenkins through `gpnip-terraform-platform`, has its own
+`gpnip/platform.tfstate`.
 
 The bootstrap keeps its own state in `bootstrap/terraform.tfstate` on your
 machine (the state bucket cannot hold the state that creates it). It describes
-only the state bucket and the role, and both have protection or are cheap to
+only the state bucket and the two roles, which have protection or are cheap to
 recreate.
 
 ## Roles
 
-- `gpnip-terraform`: runs all Terraform. Trusts the user who ran the bootstrap
-  and, later, the Jenkins server's role. It can touch only `gpnip-*` buckets and
-  budgets today; each new module adds the permissions it needs.
+- `gpnip-terraform`: runs the foundation from your machine. Trusts the user who
+  ran the bootstrap. It has no MSK permissions and cannot change either Terraform
+  role; each new module adds the permissions it needs.
+- `gpnip-terraform-platform`: runs the platform stack (MSK). Only the Jenkins
+  server's role can switch to it. It can manage `gpnip*` Kafka clusters and
+  topics and the security group it creates for them, and write its own state file.
+  It cannot read or write Kafka messages (ADR 0021).
 - Each EC2 server (Jenkins, generator, Airflow) gets its own role when that
   server is created.
 
-## Later: Jenkins
+## What Jenkins runs
 
-Jenkins runs the same commands (`init -backend-config`, `plan`, `apply`) against
-the same S3 state, so laptop and Jenkins share one record of what exists. The
-Jenkins server itself is created from your machine first.
+Jenkins runs Terraform only for the platform stack, in a manual job, with its own
+state file and role. The foundation, including the Jenkins server, stays with your
+machine: a job that could change its own server could lock itself out.
 
 ## Remove everything
 
@@ -85,9 +90,8 @@ protected and is removed by hand if ever needed.
 The `gpnip-terraform` role gets only what the modules need. When a module needs
 more, the policy in `bootstrap/main.tf` grows and you re-apply the bootstrap with
 your own user (`terraform apply` in `terraform/bootstrap`, without `AWS_PROFILE`
-set to `gpnip`), then run the main Terraform as the role. This step added ECR
-(`gpnip-*` repositories only) and networking (VPC, subnets, routes, gateway and
-endpoint).
+set to `gpnip`), then run the main Terraform as the role. The platform role works
+the same way; its policy is in `bootstrap/platform.tf`.
 
 ## Jenkins server
 

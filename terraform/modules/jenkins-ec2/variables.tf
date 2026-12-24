@@ -38,3 +38,8 @@ variable "ecr_repository_arns" {
   description = "Repositories Jenkins may push to and pull from."
   type        = list(string)
 }
+
+variable "platform_role_arn" {
+  description = "Terraform role Jenkins may switch to for the platform stack (MSK)."
+  type        = string
+}

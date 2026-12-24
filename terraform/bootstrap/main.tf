@@ -1,6 +1,7 @@
-# One-time step: the bucket that holds Terraform state for everything else.
-# Uses local state itself (it cannot store its own state in a bucket that does
-# not exist yet). Run once, then never touch it again.
+# The bucket that holds Terraform state for everything else, and the two roles
+# that run Terraform (platform.tf has the second one). Uses local state itself (it
+# cannot store its own state in a bucket that does not exist yet). Run it with your
+# own credentials: once at the start, and again when a role needs more permissions.
 terraform {
   required_version = ">= 1.10"
 
@@ -18,7 +19,7 @@ variable "region" {
 }
 
 variable "trusted_principal_arns" {
-  description = "Who may assume the Terraform role. Default: whoever runs this bootstrap. The Jenkins instance role is added when that server is created."
+  description = "Who may assume the Terraform role. Default: whoever runs this bootstrap. Jenkins has its own role, gpnip-terraform-platform."
   type        = list(string)
   default     = null
 }
@@ -76,8 +77,8 @@ resource "aws_s3_bucket_versioning" "state" {
   }
 }
 
-# Role that runs all later Terraform. People and Jenkins assume it and get
-# temporary credentials; no long-lived keys are needed for day-to-day work.
+# Role that runs the foundation Terraform. People assume it and get temporary
+# credentials; no long-lived keys are needed for day-to-day work.
 # Each EC2 server gets its own role when that server is created.
 data "aws_iam_policy_document" "terraform_trust" {
   statement {
@@ -99,7 +100,8 @@ resource "aws_iam_role" "terraform" {
 # Least privilege for what exists today: GPNIP buckets, repositories, networking,
 # servers, gpnip-* roles, DNS records, certificates, load balancers and the
 # cost budget.
-# Each new module (IAM, ECR, EC2, MSK) adds only the actions it needs.
+# Each new module adds only the actions it needs. MSK is not here on purpose: only
+# Jenkins may create it, through gpnip-terraform-platform.
 data "aws_iam_policy_document" "terraform_permissions" {
   statement {
     sid       = "GpnipBuckets"
@@ -237,9 +239,10 @@ data "aws_iam_policy_document" "terraform_permissions" {
     }
   }
 
-  # The role may not change or delete itself, whatever the gpnip-* rules above say.
+  # The role may not change or delete itself or the platform role, whatever the
+  # gpnip-* rules above say. Otherwise it could give itself MSK permissions.
   statement {
-    sid    = "NotItself"
+    sid    = "NotTheTerraformRoles"
     effect = "Deny"
     actions = [
       "iam:PutRolePolicy",
@@ -249,7 +252,10 @@ data "aws_iam_policy_document" "terraform_permissions" {
       "iam:DetachRolePolicy",
       "iam:DeleteRole",
     ]
-    resources = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/gpnip-terraform"]
+    resources = [
+      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/gpnip-terraform",
+      "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.platform_role_name}",
+    ]
   }
 
   statement {

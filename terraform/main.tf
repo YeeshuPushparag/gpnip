@@ -2,6 +2,9 @@ data "aws_caller_identity" "current" {}
 
 locals {
   bucket_name = coalesce(var.bucket_name, "gpnip-data-${data.aws_caller_identity.current.account_id}")
+
+  # Created by bootstrap/platform.tf, which must be applied first.
+  platform_role_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/gpnip-terraform-platform"
 }
 
 module "s3" {
@@ -35,6 +38,7 @@ module "jenkins" {
   running             = var.jenkins_running
   ui_cidr             = var.jenkins_ui_cidr
   ecr_repository_arns = values(module.ecr.repository_arns)
+  platform_role_arn   = local.platform_role_arn
 }
 
 module "jenkins_alb" {

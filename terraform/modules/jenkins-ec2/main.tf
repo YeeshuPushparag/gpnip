@@ -42,7 +42,8 @@ resource "aws_vpc_security_group_ingress_rule" "ui" {
   cidr_ipv4         = var.ui_cidr
 }
 
-# The server's own identity: Session Manager access and ECR push/pull for gpnip-* images.
+# The server's own identity: Session Manager access, ECR push/pull for gpnip-* images,
+# and permission to switch to the platform Terraform role.
 data "aws_iam_policy_document" "assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -91,6 +92,22 @@ resource "aws_iam_role_policy" "ecr" {
   name   = "ecr-push-pull"
   role   = aws_iam_role.jenkins.id
   policy = data.aws_iam_policy_document.ecr.json
+}
+
+# Jenkins itself cannot create infrastructure. The manual platform job switches to
+# this role for the length of one run (temporary credentials, one hour at most).
+data "aws_iam_policy_document" "platform" {
+  statement {
+    sid       = "AssumePlatformTerraformRole"
+    actions   = ["sts:AssumeRole"]
+    resources = [var.platform_role_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "platform" {
+  name   = "assume-platform-terraform-role"
+  role   = aws_iam_role.jenkins.id
+  policy = data.aws_iam_policy_document.platform.json
 }
 
 resource "aws_iam_instance_profile" "jenkins" {

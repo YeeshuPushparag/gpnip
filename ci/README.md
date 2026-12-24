@@ -17,7 +17,8 @@ first produced an image is stored in its `git.commit` label
 (`docker inspect <image>`).
 
 There are no stored passwords or keys. The Jenkins server's own IAM role
-(`gpnip-jenkins`) has the ECR push permission.
+(`gpnip-jenkins`) has the ECR push permission, and may switch to
+`gpnip-terraform-platform` for the manual MSK job (ADR 0021).
 
 ## One-time setup in Jenkins (the repo is public, so no credentials)
 
@@ -27,7 +28,10 @@ There are no stored passwords or keys. The Jenkins server's own IAM role
 3. Leave the build configuration as "by Jenkinsfile". Under **Scan Multibranch
    Pipeline Triggers**, tick "Periodically if not otherwise run" and pick 1 day
    (a safety net in case a webhook is missed). Save.
-4. Jenkins scans the repository and builds `main`.
+4. Under **Branch Sources**, **Behaviours**, remove **Discover pull requests from
+   forks**. The repository is public, so a fork's pull request could otherwise run
+   its own `Jenkinsfile` on the server and use its AWS role.
+5. Jenkins scans the repository and builds `main`.
 
 ## GitHub webhook (starts a build on every push)
 
