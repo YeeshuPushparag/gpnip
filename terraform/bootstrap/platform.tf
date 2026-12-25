@@ -234,6 +234,7 @@ data "aws_iam_policy_document" "platform_permissions" {
       "${local.ec2_arn}:natgateway/*",
       "${local.ec2_arn}:route-table/*",
       "${local.ec2_arn}:subnet/*",
+      "${local.ec2_arn}:volume/*",
     ]
 
     condition {

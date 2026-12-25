@@ -74,6 +74,14 @@ def test_the_jenkins_role_starts_servers_only_with_the_tag_and_the_generators_ro
     assert "instance/*" not in statement("NewGeneratorParts")
 
 
+def test_the_jenkins_role_may_tag_the_server_and_its_disk_while_creating_them():
+    # Terraform tags both in the same request; AWS refuses all of it if one is missing.
+    text = statement("TagWhenCreating")
+
+    assert "}:instance/*" in text and "}:volume/*" in text
+    assert '"RunInstances"' in text
+
+
 def test_the_jenkins_role_changes_only_servers_with_the_tag():
     text = statement("ChangeOwnServer")
 
