@@ -10,15 +10,15 @@ terraform/
     networking/       VPC, 2 public + 2 private subnets, S3 endpoint, no NAT
     jenkins-ec2/      Jenkins server (t3.medium), Session Manager access, no SSH
     jenkins-alb/      HTTPS address for Jenkins: ALB, certificate, Route53 record
-    generator-ec2/    Generator server (t3.medium): runs the ECR image, uploads to S3
+    generator-access/ Role and firewall group of the generator server
   main.tf  variables.tf  outputs.tf  versions.tf  backend.tf
   platform/           Kafka (MSK) and its topics: own state, run only by Jenkins
+  airflow/            Airflow (MWAA): own state, run only by Jenkins
+  generator/          Generator server (t3.medium): own state, run only by Jenkins
 ```
 
 One environment only (no dev/prod split): the project reuses a single set of
-infrastructure, including for the final demonstration. IAM, ECR, networking,
-the generator, Airflow and Jenkins servers and MSK are added later as further
-modules under `modules/`.
+infrastructure, including for the final demonstration.
 
 ## First time (from your machine)
 
@@ -53,9 +53,9 @@ email variable if you do not want the cost alert. `backend.hcl` and
 `terraform.tfstate` files are git-ignored.
 
 State is stored as `gpnip/foundation.tfstate`: the foundation stack, built by the
-`gpnip-terraform` role from a developer machine. The platform stack (MSK), built
-only by Jenkins through `gpnip-terraform-platform`, has its own
-`gpnip/platform.tfstate`.
+`gpnip-terraform` role from a developer machine. The Kafka, Airflow and
+generator stacks, built only by Jenkins through `gpnip-terraform-platform`, each have
+their own: `gpnip/platform.tfstate`, `gpnip/airflow.tfstate`, `gpnip/generator.tfstate`.
 
 The bootstrap keeps its own state in `bootstrap/terraform.tfstate` on your
 machine (the state bucket cannot hold the state that creates it). It describes
@@ -67,17 +67,18 @@ recreate.
 - `gpnip-terraform`: runs the foundation from your machine. Trusts the user who
   ran the bootstrap. It has no MSK permissions and cannot change either Terraform
   role; each new module adds the permissions it needs.
-- `gpnip-terraform-platform`: runs the platform stack (MSK). Only the Jenkins
-  server's role can switch to it. It can manage `gpnip*` Kafka clusters and
-  topics and the security group it creates for them, and write its own state file.
-  It cannot read or write Kafka messages (ADR 0021).
+- `gpnip-terraform-platform`: runs the Kafka, Airflow and generator stacks. Only the
+  Jenkins server's role can switch to it. It can manage `gpnip*` Kafka clusters and
+  topics, Airflow, and servers and network parts tagged `stack = platform`, and write
+  those stacks' state files. It cannot read or write Kafka messages (ADR 0021), and it
+  can start a server only with the role `gpnip-generator` (ADR 0028).
 - Each EC2 server (Jenkins, generator, Airflow) gets its own role when that
   server is created.
 
 ## What Jenkins runs
 
-Jenkins runs Terraform only for the platform stack, in a manual job, with its own
-state file and role. The foundation, including the Jenkins server, stays with your
+Jenkins runs Terraform for the Kafka, Airflow and generator stacks, each in a manual
+job with its own state file. The foundation, including the Jenkins server, stays with your
 machine: a job that could change its own server could lock itself out.
 
 ## Remove everything
@@ -157,8 +158,10 @@ lock Databricks out.
 
 ## Generator server
 
-Created by the main Terraform, like Jenkins: no SSH key, no inbound port, shell
-through Session Manager (EC2, Instances, `gpnip-generator`, Connect, Session
+`terraform/generator/` holds the server, created by the Jenkins job `gpnip-generator`
+(`jenkins/README.md`, ADR 0028). Its role and firewall group are in the foundation
+(`modules/generator-access`), which must be applied first. No SSH key, no inbound port,
+shell through Session Manager (EC2, Instances, `gpnip-generator`, Connect, Session
 Manager tab; the same console permissions as for Jenkins).
 
 It pulls the image Jenkins pushed to ECR, so the first image must exist
@@ -195,20 +198,18 @@ A batch is never overwritten, so each run needs a new `--batch N`.
 The role may pull images, read and write that bucket, and read and write the
 `payment.*` topics. It cannot create or delete topics.
 
-The commands are written when the server first boots. Changing the script
-in Terraform does not change a server that already exists; replace it (the data
-bucket keeps everything that was uploaded):
-
-```bash
-terraform apply -replace="module.generator.aws_instance.generator" -var budget_email=you@example.com
-```
+The commands are written when the server first boots. After a change to
+`user_data.sh.tftpl`, `apply` in the Jenkins job replaces the server; the plan says so
+before you approve. The data bucket keeps everything that was uploaded; anything still
+only on the disk is lost.
 
 If a Kafka command says that `compose` is not a docker command, its download failed
-at first boot (`sudo tail -50 /var/log/cloud-init-output.log`); replace the server.
+at first boot (`sudo tail -50 /var/log/cloud-init-output.log`); replace the
+server: `destroy`, then `apply`.
 
 - **Cost:** about $35 a month for `t3.medium` if left running, plus the 50 GB disk.
-  Stop it from the console when you are not using it, or set
-  `-var generator_running=false` and apply.
+  Stop it from the console when you are not using it, or `destroy` it: a new one is
+  ready a few minutes after `apply`. Terraform never switches it on or off.
 
 Permissions the console user needs for the Session Manager tab (add as an
 inline policy on your IAM user):

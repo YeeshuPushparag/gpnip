@@ -154,7 +154,7 @@ def test_no_account_id_is_committed():
 
 def test_the_foundation_names_what_this_stack_looks_up():
     networking = (TERRAFORM / "modules" / "networking" / "main.tf").read_text(encoding="utf-8")
-    generator = (TERRAFORM / "modules" / "generator-ec2" / "main.tf").read_text(encoding="utf-8")
+    generator = (TERRAFORM / "modules" / "generator-access" / "main.tf").read_text(encoding="utf-8")
 
     assert 'Name = "${var.name}-vpc"' in networking
     assert 'Name = "${var.name}-public-${' in networking

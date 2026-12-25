@@ -93,15 +93,10 @@ def test_every_module_output_the_root_uses_exists():
         assert output in outputs, f"module.{module}.{output} does not exist"
 
 
-def test_the_generator_gets_the_repository_the_pipeline_pushes():
-    call = CALLS["generator"]
-
-    assert "gpnip-generator" in call["image_repository_url"]
-
-
 # ---- the generator server's start-up script ----
 
-TEMPLATE = (MODULES / "generator-ec2" / "user_data.sh.tftpl").read_text(encoding="utf-8")
+GENERATOR = TERRAFORM / "generator"  # a stack of its own, run by Jenkins
+TEMPLATE = (GENERATOR / "user_data.sh.tftpl").read_text(encoding="utf-8")
 SAMPLE = {"region": "ap-south-1", "registry": "123456789012.dkr.ecr.ap-south-1.amazonaws.com",
           "repository": "gpnip-generator", "bucket": "gpnip-data-123456789012",
           "cluster": "gpnip-kafka"}
@@ -116,9 +111,9 @@ def render() -> str:
     return text
 
 
-def test_start_up_script_uses_only_variables_the_module_supplies():
-    main = (MODULES / "generator-ec2" / "main.tf").read_text(encoding="utf-8")
-    supplied = set(re.findall(r"^\s+(\w+)\s+=\s+(?:var|local)\.", main.split("templatefile")[1].split("})")[0],
+def test_start_up_script_uses_only_variables_the_stack_supplies():
+    main = (GENERATOR / "main.tf").read_text(encoding="utf-8")
+    supplied = set(re.findall(r"^\s+(\w+)\s+= ", main.split("templatefile")[1].split("})")[0],
                    re.M))
 
     assert set(re.findall(r"\$\{(\w+)\}", TEMPLATE)) <= supplied
@@ -357,7 +352,7 @@ def test_compose_is_one_fixed_version_checked_before_it_is_installed_and_last():
 
 
 def generator_kafka_policy() -> dict:
-    documents = [block["aws_iam_policy_document"] for block in _hcl("generator-ec2")["data"]
+    documents = [block["aws_iam_policy_document"] for block in _hcl("generator-access")["data"]
                  if "aws_iam_policy_document" in block]
     (policy,) = [d["kafka"] for d in documents if "kafka" in d]
 
@@ -398,7 +393,7 @@ def test_generator_role_covers_the_names_the_programs_use():
     from producers.options import build_parser
 
     (group,) = generator_kafka_policy()["CheckGroup"]["resources"]
-    variables = (MODULES / "generator-ec2" / "variables.tf").read_text(encoding="utf-8")
+    variables = (MODULES / "generator-access" / "variables.tf").read_text(encoding="utf-8")
     cluster = re.search(r'"kafka_cluster_name".*?default\s+= "([^"]+)"', variables, re.S).group(1)
 
     assert group.endswith("/" + READING["group.id"])
@@ -408,7 +403,7 @@ def test_generator_role_covers_the_names_the_programs_use():
 # ---- the generator's permissions cover what the uploader does ----
 
 def test_generator_role_can_do_what_the_uploader_does_and_no_more():
-    text = (MODULES / "generator-ec2" / "main.tf").read_text(encoding="utf-8")
+    text = (MODULES / "generator-access" / "main.tf").read_text(encoding="utf-8")
     policy = text.split('data "aws_iam_policy_document" "access"')[1].split('resource "aws_iam_role_policy"')[0]
     # head_object, upload_file (multipart) -> these actions
     for action in ("s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload",

@@ -53,17 +53,12 @@ module "jenkins_alb" {
   allowed_cidrs             = var.jenkins_allowed_cidrs
 }
 
+# Role and firewall group of the generator server. The server is in terraform/generator.
 module "generator" {
-  source = "./modules/generator-ec2"
+  source = "./modules/generator-access"
 
-  vpc_id               = module.networking.vpc_id
-  subnet_id            = module.networking.public_subnet_ids[0]
-  instance_type        = var.generator_instance_type
-  volume_gb            = var.generator_volume_gb
-  running              = var.generator_running
-  region               = var.region
-  image_repository_url = module.ecr.repository_urls["gpnip-generator"]
-  ecr_repository_arns  = values(module.ecr.repository_arns)
-  bucket_name          = module.s3.bucket_name
-  bucket_arn           = module.s3.bucket_arn
+  vpc_id              = module.networking.vpc_id
+  region              = var.region
+  ecr_repository_arns = values(module.ecr.repository_arns)
+  bucket_arn          = module.s3.bucket_arn
 }

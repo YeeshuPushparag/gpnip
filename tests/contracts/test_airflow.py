@@ -240,7 +240,7 @@ def test_a_batch_is_complete_only_with_all_its_files(s3):
 
 def test_the_workflow_uses_commands_the_server_has():
     text = (DAGS / "gpnip_new_batch.py").read_text(encoding="utf-8")
-    server = (ROOT / "terraform" / "modules" / "generator-ec2" / "user_data.sh.tftpl").read_text(encoding="utf-8")
+    server = (ROOT / "terraform" / "generator" / "user_data.sh.tftpl").read_text(encoding="utf-8")
     commands = set(re.findall(r'f"(gpnip-\w+) --', text))
 
     assert commands == {"gpnip-generate", "gpnip-publish", "gpnip-check"}

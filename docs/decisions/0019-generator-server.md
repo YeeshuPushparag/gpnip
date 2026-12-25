@@ -1,6 +1,6 @@
 # ADR 0019 — Generator server
 
-Status: accepted
+Status: accepted. The server is now created by Jenkins, in a stack of its own (ADR 0028).
 
 ## Context
 

@@ -2,8 +2,7 @@
 
 ``gpnip-terraform`` (a person's machine) must not reach MSK, and
 ``gpnip-terraform-platform`` (Jenkins) must not reach anything but
-Kafka, Airflow and the network they need. Terraform
-is not run here; the policies are read from the .tf files.
+Kafka, Airflow, the generator server and the network they need. Terraform is not run here; the policies are read from the .tf files.
 """
 import re
 from pathlib import Path
@@ -108,7 +107,7 @@ def test_the_platform_role_never_reads_or_writes_messages():
 def test_the_platform_role_uses_only_its_own_state_file():
     for statement in PLATFORM:
         if statement["sid"] in ("OwnStateFile", "ReleaseStateLock"):
-            assert all(re.search(r"\$\{local\.(platform|airflow)_state_key\}", r)
+            assert all(re.search(r"\$\{local\.(platform|airflow|server)_state_key\}", r)
                        for r in statement["resources"])
         elif statement["sid"] == "AirflowBucket":
             assert all(":::gpnip-airflow-" in r for r in statement["resources"])
@@ -119,16 +118,29 @@ def test_the_platform_role_uses_only_its_own_state_file():
     assert all(r.endswith(".tflock") for r in by_sid(PLATFORM, "ReleaseStateLock")["resources"])
 
 
-def test_the_platform_role_hands_over_only_the_airflow_role():
+def test_the_platform_role_hands_over_only_the_two_roles_its_stacks_use():
     passing = [s for s in PLATFORM if "iam:PassRole" in s["actions"]]
 
-    assert [s["resources"][0].rsplit("/", 1)[1] for s in passing] == ["gpnip-airflow"]
-    assert passing[0]["condition"][0]["variable"] == "iam:PassedToService"
+    assert {s["resources"][0].rsplit("/", 1)[1]: s["condition"][0]["values"] for s in passing} == {
+        "gpnip-airflow": by_sid(PLATFORM, "AirflowRole")["condition"][0]["values"],
+        "gpnip-generator": ["ec2.amazonaws.com"],
+    }
+    assert all(len(s["resources"]) == 1 for s in passing)
+    assert all(s["condition"][0]["variable"] == "iam:PassedToService" for s in passing)
 
 
 def test_network_changes_depend_on_the_stack_tag():
     assert by_sid(PLATFORM, "CreateTaggedNetwork")["condition"][0]["variable"].startswith("aws:RequestTag/")
     assert by_sid(PLATFORM, "ChangeOwnNetwork")["condition"][0]["variable"].startswith("aws:ResourceTag/")
+
+
+def test_an_address_that_is_already_detached_does_not_stop_a_destroy():
+    # AWS checks this call against "*/*" once the gateway is gone (seen on 24 Dec 2026).
+    detach = by_sid(PLATFORM, "DetachAddress")
+
+    assert detach["actions"] == ["ec2:DisassociateAddress"]
+    assert detach["resources"] == ["${local.ec2_arn}:*/*"] and "condition" not in detach
+    assert "ec2:ReleaseAddress" in by_sid(PLATFORM, "ChangeOwnNetwork")["actions"]
 
 
 def test_everything_the_platform_role_can_do_anywhere_is_read_only():

@@ -50,14 +50,28 @@ The actions are `plan`, `apply` and `destroy`.
 - To open Airflow: AWS console, Managed Apache Airflow, `gpnip-airflow`, Open Airflow UI.
 - Logs: CloudWatch, log groups `airflow-gpnip-airflow-*`. They stay after a destroy.
 
-## If something goes wrong (both jobs)
+# The generator job
+
+`generator.Jenkinsfile` does the same for the generator server in `terraform/generator/`.
+Set it up like the platform job, with the name `gpnip-generator` and the script path
+`jenkins/generator.Jenkinsfile`. The actions are `plan`, `apply` and `destroy`.
+
+- `apply` takes a minute or two. The server then needs a few more minutes to install
+  Docker and the `gpnip-*` commands.
+- When its start-up script changed, `apply` replaces the server. The plan shows
+  `must be replaced`.
+- `destroy` deletes the server and its disk. Batches in S3 and images in ECR stay.
+- To save money for an evening, stopping the server in the EC2 console is enough.
+
+## If something goes wrong (all three jobs)
 
 - **AccessDenied**: the role `gpnip-terraform-platform` lacks a permission. The
   message names it; it goes in `terraform/bootstrap/platform.tf`.
 - **The apply failed half way**: what was created is recorded. Run `apply` again to
   continue, or `destroy` to remove it.
 - **"Error acquiring the state lock"**: an earlier run was cut off. Make sure no
-  build is running, then delete `gpnip/platform.tfstate.tflock` from the state
-  bucket (S3 console, your own user).
+  build is running, then delete that stack's lock file from the state bucket (S3
+  console, your own user): `gpnip/platform.tfstate.tflock`, `gpnip/airflow.tfstate.tflock`
+  or `gpnip/generator.tfstate.tflock`.
 - **The build has an artifact `errored.tfstate`**: Terraform could not save its
   state to S3. Keep that file; it is the only record of what was created.

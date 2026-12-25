@@ -44,12 +44,3 @@ output "jenkins_web_forward" {
 output "jenkins_url" {
   value = module.jenkins_alb.url
 }
-
-output "generator_instance_id" {
-  value = module.generator.instance_id
-}
-
-output "generator_shell" {
-  description = "Console: EC2 -> Instances -> gpnip-generator -> Connect -> Session Manager. Or from a terminal:"
-  value       = "aws ssm start-session --target ${module.generator.instance_id} --profile gpnip --region ${var.region}"
-}

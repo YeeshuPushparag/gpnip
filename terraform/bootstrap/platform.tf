@@ -1,11 +1,13 @@
-# Role for the stacks that are created and destroyed often: Kafka (terraform/platform)
-# and Airflow (terraform/airflow). Only the Jenkins server can switch to it, so both are
-# managed through their manual Jenkins jobs and nowhere else.
+# Role for the stacks that are created and destroyed often: Kafka (terraform/platform),
+# Airflow (terraform/airflow) and the generator server (terraform/generator). Only the
+# Jenkins server can switch to it, so all three are managed through their manual Jenkins
+# jobs and nowhere else.
 locals {
   account_id         = data.aws_caller_identity.current.account_id
   platform_role_name = "gpnip-terraform-platform"
   platform_state_key = "gpnip/platform.tfstate"
   airflow_state_key  = "gpnip/airflow.tfstate"
+  server_state_key   = "gpnip/generator.tfstate"
   ec2_arn            = "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}"
 
   # Everything these stacks create in the network carries this tag, and the role can
@@ -41,7 +43,7 @@ resource "aws_iam_role" "platform" {
 }
 
 data "aws_iam_policy_document" "platform_permissions" {
-  # ---- Terraform state: these two stacks' files only ----
+  # ---- Terraform state: these stacks' files only ----
 
   # Bucket-wide, because Terraform lists the bucket to see whether a state exists.
   # It shows file names, not contents.
@@ -59,6 +61,8 @@ data "aws_iam_policy_document" "platform_permissions" {
       "${aws_s3_bucket.state.arn}/${local.platform_state_key}.tflock",
       "${aws_s3_bucket.state.arn}/${local.airflow_state_key}",
       "${aws_s3_bucket.state.arn}/${local.airflow_state_key}.tflock",
+      "${aws_s3_bucket.state.arn}/${local.server_state_key}",
+      "${aws_s3_bucket.state.arn}/${local.server_state_key}.tflock",
     ]
   }
 
@@ -69,6 +73,7 @@ data "aws_iam_policy_document" "platform_permissions" {
     resources = [
       "${aws_s3_bucket.state.arn}/${local.platform_state_key}.tflock",
       "${aws_s3_bucket.state.arn}/${local.airflow_state_key}.tflock",
+      "${aws_s3_bucket.state.arn}/${local.server_state_key}.tflock",
     ]
   }
 
@@ -225,6 +230,7 @@ data "aws_iam_policy_document" "platform_permissions" {
       "arn:aws:ec2:${var.region}:${local.account_id}:security-group/*",
       "arn:aws:ec2:${var.region}:${local.account_id}:security-group-rule/*",
       "${local.ec2_arn}:elastic-ip/*",
+      "${local.ec2_arn}:instance/*",
       "${local.ec2_arn}:natgateway/*",
       "${local.ec2_arn}:route-table/*",
       "${local.ec2_arn}:subnet/*",
@@ -241,7 +247,74 @@ data "aws_iam_policy_document" "platform_permissions" {
         "CreateRouteTable",
         "CreateSecurityGroup",
         "CreateSubnet",
+        "RunInstances",
       ]
+    }
+  }
+
+  # ---- The generator server ----
+
+  # A new server must be tagged as ours and must run as gpnip-generator, so this cannot
+  # start a server with any other role.
+  statement {
+    sid       = "StartNewGenerator"
+    actions   = ["ec2:RunInstances"]
+    resources = ["${local.ec2_arn}:instance/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/${local.platform_tag.key}"
+      values   = [local.platform_tag.value]
+    }
+
+    condition {
+      test     = "ArnEquals"
+      variable = "ec2:InstanceProfile"
+      values   = ["arn:aws:iam::${local.account_id}:instance-profile/gpnip-generator"]
+    }
+  }
+
+  # What a new server is made from.
+  statement {
+    sid     = "NewGeneratorParts"
+    actions = ["ec2:RunInstances"]
+    resources = [
+      "arn:aws:ec2:${var.region}::image/*",
+      "${local.ec2_arn}:network-interface/*",
+      "${local.ec2_arn}:security-group/*",
+      "${local.ec2_arn}:subnet/*",
+      "${local.ec2_arn}:volume/*",
+    ]
+  }
+
+  statement {
+    sid       = "GeneratorRole"
+    actions   = ["iam:PassRole"]
+    resources = ["arn:aws:iam::${local.account_id}:role/gpnip-generator"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ec2.amazonaws.com"]
+    }
+  }
+
+  # Only servers with our tag, so not the Jenkins server this runs on.
+  statement {
+    sid = "ChangeOwnServer"
+    actions = [
+      "ec2:ModifyInstanceAttribute",
+      "ec2:ModifyInstanceMetadataOptions",
+      "ec2:StartInstances",
+      "ec2:StopInstances",
+      "ec2:TerminateInstances",
+    ]
+    resources = ["${local.ec2_arn}:instance/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/${local.platform_tag.key}"
+      values   = [local.platform_tag.value]
     }
   }
 
@@ -333,12 +406,13 @@ data "aws_iam_policy_document" "platform_permissions" {
     resources = ["${local.ec2_arn}:elastic-ip/*", "${local.ec2_arn}:subnet/*"]
   }
 
-  # Taking an address off the gateway is checked against the gateway's network
-  # interface and against the address (below), and both must pass.
+  # Deleting the gateway already detaches its address, and Terraform then detaches it
+  # again. AWS no longer knows which address is meant, so it checks "*/*" and a rule for
+  # single addresses or for our tag does not match. Deleting an address needs our tag.
   statement {
-    sid       = "ReleaseFromInterface"
+    sid       = "DetachAddress"
     actions   = ["ec2:DisassociateAddress"]
-    resources = ["${local.ec2_arn}:network-interface/*"]
+    resources = ["${local.ec2_arn}:*/*"]
   }
 
   statement {
@@ -350,7 +424,6 @@ data "aws_iam_policy_document" "platform_permissions" {
       "ec2:DeleteRoute",
       "ec2:DeleteRouteTable",
       "ec2:DeleteSubnet",
-      "ec2:DisassociateAddress",
       "ec2:DisassociateRouteTable",
       "ec2:ModifySubnetAttribute",
       "ec2:ReleaseAddress",

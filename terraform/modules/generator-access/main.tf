@@ -1,28 +1,10 @@
-# Generator server: runs the gpnip-generator image from ECR, uploads the result to S3
-# and publishes it to Kafka. No SSH key and no inbound port: open a shell with Session Manager
-# (EC2 console -> Connect -> Session Manager), then run `sudo gpnip-generate`,
-# `sudo gpnip-publish` or `sudo gpnip-check`.
+# Who the generator server is and what it may do. The server itself is a stack of its own
+# (terraform/generator), run by Jenkins. This part stays in the foundation because it
+# outlives the server: Kafka's firewall rule names this security group.
+
 data "aws_caller_identity" "current" {}
 
-data "aws_ami" "al2023" {
-  most_recent = true
-  owners      = ["amazon"]
-
-  filter {
-    name   = "name"
-    values = ["al2023-ami-2023.*-x86_64"]
-  }
-
-  filter {
-    name   = "virtualization-type"
-    values = ["hvm"]
-  }
-}
-
 locals {
-  registry   = split("/", var.image_repository_url)[0]
-  repository = split("/", var.image_repository_url)[1]
-
   # "*" stands for the cluster's random id, which is new every time the cluster is
   # created. The cluster does not have to exist when this is applied.
   kafka_arn = "arn:aws:kafka:${var.region}:${data.aws_caller_identity.current.account_id}"
@@ -161,53 +143,4 @@ resource "aws_iam_role_policy" "kafka" {
 resource "aws_iam_instance_profile" "generator" {
   name = "${var.name}-generator"
   role = aws_iam_role.generator.name
-}
-
-resource "aws_instance" "generator" {
-  ami                    = data.aws_ami.al2023.id
-  instance_type          = var.instance_type
-  subnet_id              = var.subnet_id
-  vpc_security_group_ids = [aws_security_group.generator.id]
-  iam_instance_profile   = aws_iam_instance_profile.generator.name
-
-  # A public address is needed to reach package servers and AWS APIs (no NAT gateway).
-  # With no inbound rule it is not reachable from outside.
-  associate_public_ip_address = true
-
-  metadata_options {
-    http_endpoint = "enabled"
-    http_tokens   = "required" # IMDSv2 only
-    # 2, so the container can read this server's role credentials (the uploader
-    # and the producer run inside it). The role is limited to what is above.
-    http_put_response_hop_limit = 2
-  }
-
-  root_block_device {
-    volume_size = var.volume_gb
-    volume_type = "gp3"
-    encrypted   = true
-  }
-
-  # Changing the script later does not rebuild the server.
-  user_data_replace_on_change = false
-  # Linux needs Unix line endings, also when this is applied from Windows.
-  user_data = replace(templatefile("${path.module}/user_data.sh.tftpl", {
-    region     = var.region
-    registry   = local.registry
-    repository = local.repository
-    bucket     = var.bucket_name
-    cluster    = var.kafka_cluster_name
-  }), "\r\n", "\n")
-
-  tags = { Name = "${var.name}-generator" }
-
-  lifecycle {
-    ignore_changes = [ami] # a newer AMI must not replace a working server
-  }
-}
-
-# Stop the server when it is not needed (you still pay for the disk, not the compute).
-resource "aws_ec2_instance_state" "generator" {
-  instance_id = aws_instance.generator.id
-  state       = var.running ? "running" : "stopped"
 }

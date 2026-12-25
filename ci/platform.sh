@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Terraform for the stacks that Jenkins manages, run by its manual jobs. GPNIP_STACK says
-# which: terraform/platform (Kafka, the default) or terraform/airflow.
+# which: terraform/platform (Kafka, the default), terraform/airflow or terraform/generator.
 #   bash ci/platform.sh plan plan|apply|public|destroy
 #                                show what would change; save it as tfplan if anything would
 #   bash ci/platform.sh run      carry out exactly the saved plan
@@ -16,6 +16,7 @@ STACK="${GPNIP_STACK:-terraform/platform}"
 case "$STACK" in
 terraform/platform) NAME="Kafka" ;;
 terraform/airflow) NAME="Airflow" ;;
+terraform/generator) NAME="The generator server" ;;
 *)
     echo "error: unknown stack '$STACK'" >&2
     exit 2
