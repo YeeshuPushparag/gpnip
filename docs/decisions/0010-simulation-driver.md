@@ -18,7 +18,9 @@ stages, without any cloud dependency.
   are saved in `<out>/world/` with a manifest of the settings that built them.
   Later runs load them and only generate transactions. Asking for a different
   world without `--regenerate-world` is an error, so a run never silently uses
-  the wrong one. Two seeds: `--world-seed` (the world) and `--seed` (a batch).
+  the wrong one. Without a size, the
+  saved world is used as it is. Two seeds: `--world-seed` (the world) and `--seed` (a
+  batch); without `--seed` it is 41 plus the batch number, so batches never repeat.
 - **Batches.** `--batch N` is part of every transaction id
   (`txn-b002-000000001`) and fraud case id, so batches can share one dataset
   without id collisions. A batch folder is never overwritten.

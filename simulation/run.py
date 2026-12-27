@@ -4,8 +4,9 @@
     python -m simulation.run --transactions 100000 --batches 10 --out data
 
 The world (customers, cards, merchants, terminals) is created on the first run
-and reused afterwards; each batch adds new transactions. Several batches in one
-command run one after another, so memory stays at one batch.
+and reused afterwards, whatever its size; each batch adds new transactions. The
+seed follows from the batch number, so no two batches hold the same purchases.
+Several batches in one command run one after another, so memory stays at one batch.
 """
 import argparse
 import time
@@ -15,7 +16,12 @@ from pathlib import Path
 
 from simulation.driver.config import RunConfig
 from simulation.driver.pipeline import run_pipeline
-from simulation.driver.world import WorldConfig, load_or_create_world
+from simulation.driver.world import (
+    WorldConfig,
+    load_or_create_world,
+    saved_config,
+    world_exists,
+)
 from simulation.driver.writer import write_run
 
 # Share of events checked against the JSON schema with --schema-check sample.
@@ -23,6 +29,8 @@ SAMPLE_RATE = 0.02
 
 # Each extra batch covers the 90 days that follow the previous batch.
 BATCH_SPAN = timedelta(days=90)
+
+WORLD_OPTIONS = ("world_seed", "customers", "cards", "merchants")
 
 
 def _timestamp(text: str) -> datetime:
@@ -45,8 +53,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", default="data", help="output folder")
     parser.add_argument("--transactions", type=int, default=run.transactions,
                         help="transactions per batch")
-    parser.add_argument("--seed", type=int, default=run.seed,
-                        help="seed of the first batch (each next batch adds 1)")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="seed of the first batch (each next batch adds 1); "
+                             f"default: {run.seed} for batch 1, "
+                             f"{run.seed + 1} for batch 2, ...")
     parser.add_argument("--batch", type=int, default=run.batch,
                         help="number of the first batch")
     parser.add_argument("--batches", type=int, default=1,
@@ -63,13 +73,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--world-dir", default=None,
                         help="world folder (default: <out>/world)")
-    parser.add_argument("--world-seed", type=int, default=world.world_seed)
-    parser.add_argument("--customers", type=int, default=world.customers)
-    parser.add_argument("--cards", type=int, default=world.cards)
-    parser.add_argument("--merchants", type=int, default=world.merchants)
+    for name in WORLD_OPTIONS:
+        parser.add_argument(
+            f"--{name.replace('_', '-')}", type=int, default=None,
+            help=f"default: as in the saved world, or {getattr(world, name)} "
+                 "for a new one")
     parser.add_argument("--regenerate-world", action="store_true",
                         help="replace the saved world with a new one")
     return parser
+
+
+def world_settings(args, world_dir: Path) -> WorldConfig:
+    """The saved world's settings, or the defaults for a new one, plus what was asked."""
+    asked = {
+        name: getattr(args, name) for name in WORLD_OPTIONS
+        if getattr(args, name) is not None
+    }
+    reuse = world_exists(world_dir) and not args.regenerate_world
+
+    return replace(saved_config(world_dir) if reuse else WorldConfig(), **asked)
 
 
 def batch_configs(base: RunConfig, batches: int) -> list[RunConfig]:
@@ -96,12 +118,10 @@ def main(argv=None) -> int:
     rate = 1.0 if args.schema_check == "full" else SAMPLE_RATE
 
     try:
-        world_config = WorldConfig(
-            world_seed=args.world_seed, customers=args.customers,
-            cards=args.cards, merchants=args.merchants,
-        )
+        world_config = world_settings(args, world_dir)
         base = RunConfig(
-            transactions=args.transactions, seed=args.seed,
+            transactions=args.transactions,
+            seed=RunConfig().seed + args.batch - 1 if args.seed is None else args.seed,
             batch=args.batch, as_of=args.as_of, fraud_rate=args.fraud_rate,
         )
         configs = batch_configs(base, args.batches)

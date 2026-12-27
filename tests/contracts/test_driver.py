@@ -664,6 +664,49 @@ def test_cli_refuses_a_different_world_without_regenerate(tmp_path, capsys):
     assert main(["--out", str(tmp_path), *different, "--regenerate-world"]) == 0
 
 
+def test_batches_from_separate_commands_have_different_purchases(tmp_path):
+    def purchases(batch):
+        path = tmp_path / "historical" / "transactions" / f"batch-00{batch}.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        return [(r["card_id"], r["amount_minor"], r["transaction_timestamp"]) for r in rows]
+
+    for batch in ("1", "2"):
+        assert main(["--out", str(tmp_path), *ARGS, "--batch", batch]) == 0
+
+    assert not set(purchases(1)) & set(purchases(2))
+
+    seeds = [json.loads((tmp_path / "runs" / f"batch-00{b}.json").read_text())["settings"]["seed"]
+             for b in (1, 2)]
+    assert seeds == [42, 43]
+
+
+def test_cli_reuses_a_world_of_any_size_when_no_size_is_asked(tmp_path, capsys):
+    # What the Airflow workflow runs: it knows the batch, not the world.
+    assert main(["--out", str(tmp_path), *ARGS]) == 0
+    capsys.readouterr()
+
+    assert main(["--out", str(tmp_path), "--transactions", "300", "--batch", "2"]) == 0
+    assert "World reused" in (out := capsys.readouterr().out) and "60 customers" in out
+
+
+def test_cli_refuses_one_different_world_setting(tmp_path, capsys):
+    main(["--out", str(tmp_path), *ARGS])
+    capsys.readouterr()
+
+    assert main(["--out", str(tmp_path), "--merchants", "21", "--transactions", "300",
+                 "--batch", "2"]) == 1
+    assert "regenerate" in capsys.readouterr().out
+
+
+def test_cli_reports_a_damaged_world_manifest(tmp_path, capsys):
+    main(["--out", str(tmp_path), *ARGS])
+    (tmp_path / "world" / "manifest.json").write_text("{}")
+    capsys.readouterr()
+
+    assert main(["--out", str(tmp_path), "--transactions", "300", "--batch", "2"]) == 1
+    assert "damaged" in capsys.readouterr().out
+
+
 def test_cli_reports_bad_settings(tmp_path, capsys):
     assert main(["--out", str(tmp_path), *ARGS, "--fraud-rate", "2"]) == 1
     assert "error" in capsys.readouterr().out

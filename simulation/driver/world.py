@@ -56,6 +56,10 @@ class WorldConfig:
         data["as_of"] = self.as_of.astimezone(timezone.utc).isoformat()
         return data
 
+    @classmethod
+    def from_dict(cls, data: dict) -> "WorldConfig":
+        return cls(**{**data, "as_of": datetime.fromisoformat(data["as_of"])})
+
 
 def generate_world(config: WorldConfig = WorldConfig()) -> dict[str, list]:
     """Generate the world in memory (nothing is written)."""
@@ -112,6 +116,16 @@ def save_world(
 
 def world_exists(directory) -> bool:
     return (Path(directory) / MANIFEST).is_file()
+
+
+def saved_config(directory) -> WorldConfig:
+    """The settings a saved world was built with."""
+    text = (Path(directory) / MANIFEST).read_text(encoding="utf-8")
+
+    try:
+        return WorldConfig.from_dict(json.loads(text)["config"])
+    except (KeyError, TypeError) as error:
+        raise ValueError(f"The world manifest in {directory} is damaged.") from error
 
 
 def load_world(directory) -> tuple[dict[str, list], dict]:
