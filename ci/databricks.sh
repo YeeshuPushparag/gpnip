@@ -89,26 +89,9 @@ plan() {
     python3 ci/databricks_plan.py check "$PLAN" | tee "$SUMMARY"
 }
 
-# bind <name in the bundle> <list command> <names it may have in the workspace...>
+# bind <name in the bundle> <id in the workspace>
 bind() {
-    local key="$1" kind="$2" name id=""
-    shift 2
-
-    for name in "$@"; do
-        if [ "$kind" = pipeline ]; then
-            id="$(databricks pipelines list-pipelines --filter "name LIKE '$name'" -o json |
-                python3 ci/databricks_plan.py id pipeline "$name")"
-        else
-            id="$(databricks jobs list --name "$name" -o json |
-                python3 ci/databricks_plan.py id job "$name")"
-        fi
-        [ -n "$id" ] && break
-    done
-
-    if [ -z "$id" ]; then
-        echo "error: no $kind called $* in the workspace" >&2
-        exit 1
-    fi
+    local key="$1" id="$2"
 
     if grep -qx "$key $id" <<<"$BOUND"; then
         echo "$key: taken over already"
@@ -129,10 +112,18 @@ plan)
 bind)
     look_up_values
     BOUND="$(databricks bundle summary -o json | python3 ci/databricks_plan.py bound)"
-    bind gpnip_live pipeline gpnip_live
-    bind gpnip_lakehouse job gpnip_lakehouse
-    bind gpnip_backfill job gpnip_backfill
-    bind gpnip_live_stream job gpnip_live_stream gpnip_live
+    # Every id is looked up before the first one is taken over.
+    JOBS="$(databricks jobs list -o json)"
+    LAKEHOUSE="$(python3 ci/databricks_plan.py job gpnip_lakehouse <<<"$JOBS")"
+    BACKFILL="$(python3 ci/databricks_plan.py job gpnip_backfill <<<"$JOBS")"
+    LIVE="$(python3 ci/databricks_plan.py job gpnip_live_stream gpnip_live <<<"$JOBS")"
+    # The right pipeline is the one that the live job runs.
+    PIPELINE="$(databricks jobs get "$LIVE" -o json | python3 ci/databricks_plan.py pipeline)"
+
+    bind gpnip_live "$PIPELINE"
+    bind gpnip_lakehouse "$LAKEHOUSE"
+    bind gpnip_backfill "$BACKFILL"
+    bind gpnip_live_stream "$LIVE"
     ;;
 deploy)
     look_up_values

@@ -28,17 +28,31 @@ def summary(plan):
     return ", ".join(f"{n} to {action}" for action, n in sorted(actions.items())) or "nothing to change"
 
 
-def only_id(rows, kind, name):
-    """The id of the one job or pipeline with exactly this name, or an empty text."""
-    if kind == "job":
-        ids = [r["job_id"] for r in rows or [] if r["settings"]["name"] == name]
-    else:
-        ids = [r["pipeline_id"] for r in rows or [] if r["name"] == name]
+def job_id(rows, *names):
+    """The id of the one job with the first of these names that exists."""
+    found = [(row["settings"]["name"], row["job_id"]) for row in rows or []]
 
-    if len(ids) > 1:
-        raise SystemExit(f"error: {len(ids)} {kind}s are called {name}; delete the wrong one first")
+    for name in names:
+        ids = [i for n, i in found if n == name]
 
-    return str(ids[0]) if ids else ""
+        if len(ids) > 1:
+            raise SystemExit(f"error: {len(ids)} jobs are called {name}; delete the wrong one first")
+        if ids:
+            return str(ids[0])
+
+    raise SystemExit(f"error: no job called {' or '.join(names)}. "
+                     f"This login sees: {sorted(n for n, _ in found)}")
+
+
+def pipeline_id(job):
+    """The id of the one pipeline that this job runs."""
+    ids = {task["pipeline_task"]["pipeline_id"]
+           for task in job["settings"].get("tasks", []) if "pipeline_task" in task}
+
+    if len(ids) != 1:
+        raise SystemExit(f"error: the live job should run one pipeline, not {len(ids)}")
+
+    return ids.pop()
 
 
 def bound(answer):
@@ -60,8 +74,10 @@ def main(command, *args):
             raise SystemExit(1)
 
         print(summary(plan))
-    elif command == "id":
-        print(only_id(json.load(sys.stdin), *args))
+    elif command == "job":
+        print(job_id(json.load(sys.stdin), *args))
+    elif command == "pipeline":
+        print(pipeline_id(json.load(sys.stdin)))
     elif command == "bound":
         print("\n".join(bound(json.load(sys.stdin))))
     else:

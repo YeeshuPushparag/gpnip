@@ -54,16 +54,30 @@ def test_a_plan_that_could_cost_data_is_refused(plan):
     assert len(databricks_plan.problems(plan)) == 1
 
 
+def rows(*names):
+    return [{"job_id": n, "settings": {"name": name}} for n, name in enumerate(names, 1)]
+
+
 def test_two_jobs_with_one_name_are_not_guessed():
-    rows = [{"job_id": n, "settings": {"name": "a"}} for n in (1, 2)]
-    with pytest.raises(SystemExit):
-        databricks_plan.only_id(rows, "job", "a")
+    with pytest.raises(SystemExit, match="2 jobs"):
+        databricks_plan.job_id(rows("a", "a"), "a")
 
 
-def test_only_the_exact_name_counts():
-    rows = [{"pipeline_id": "1", "name": "gpnip_live_old"}, {"pipeline_id": "2", "name": "gpnip_live"}]
-    assert databricks_plan.only_id(rows, "pipeline", "gpnip_live") == "2"
-    assert databricks_plan.only_id(None, "pipeline", "gpnip_live") == ""
+def test_only_the_exact_name_counts_and_the_new_one_first():
+    assert databricks_plan.job_id(rows("new_copy", "old"), "new", "old") == "2"
+    assert databricks_plan.job_id(rows("old", "new"), "new", "old") == "2"
+
+
+def test_a_missing_job_shows_what_is_there():
+    with pytest.raises(SystemExit, match="no job called a.*something else"):
+        databricks_plan.job_id(rows("something else"), "a")
+
+
+@pytest.mark.parametrize("ids", [[], ["p-1", "p-2"]])
+def test_the_live_job_must_run_exactly_one_pipeline(ids):
+    tasks = [{"pipeline_task": {"pipeline_id": i}} for i in ids]
+    with pytest.raises(SystemExit, match="one pipeline"):
+        databricks_plan.pipeline_id({"settings": {"tasks": tasks}})
 
 
 # ---- the script ----
@@ -71,16 +85,18 @@ def test_only_the_exact_name_counts():
 CLI = r'''
 echo "cli $*" >> "$STUB_LOG"
 echo "brokers $BUNDLE_VAR_kafka_brokers bucket $BUNDLE_VAR_data_bucket" >> "$STUB_LOG"
-for last in "$@"; do [ "$before" = --name ] && name="$last"; before="$last"; done
 case "$*" in
-  *"list-pipelines"*) echo '[{"pipeline_id": "p-1", "name": "gpnip_live"}]' ;;
-  *"jobs list"*)
-     if [ "$name" = "$STUB_MISSING" ] || [ "$name" = gpnip_live_stream ]; then echo '[]'
-     else printf '[{"job_id": 7, "settings": {"name": "%s"}}]' "$name"; fi ;;
+  "jobs get 7 -o json") echo '{"settings": {"tasks": [{"pipeline_task": {"pipeline_id": "p-1"}}]}}' ;;
+  "jobs list -o json") echo "$STUB_JOBS" ;;
   *"summary -o json"*) echo "$STUB_SUMMARY" ;;
   *"plan -o json"*) printf '{"plan": {"resources.pipelines.gpnip_live": {"action": "%s"}}}' "$STUB_ACTION" ;;
 esac
 '''
+
+
+def jobs(*names):
+    return json.dumps([{"job_id": 7, "settings": {"name": name}} for name in names])
+
 
 AWS = r'''
 case "$*" in
@@ -138,7 +154,7 @@ def job(tmp_path):
             env={"PATH": f"{tools}:/usr/bin:/bin", "STUB_LOG": str(log),
                  "HOME": str(tmp_path / "home"), "STUB_DOWNLOADS": str(downloads),
                  "DATABRICKS_HOST": "https://workspace", "DATABRICKS_TOKEN": "secret-token",
-                 "STUB_ACTION": "update", "STUB_SUMMARY": "{}", "STUB_MISSING": "", **env})
+                 "STUB_ACTION": "update", "STUB_SUMMARY": "{}", "STUB_JOBS": jobs("gpnip_lakehouse", "gpnip_backfill", "gpnip_live"), **env})
         calls = re.findall(r"^cli (.+)", log.read_text(), re.M)
         return result, calls
 
@@ -223,8 +239,9 @@ def test_bind_can_be_repeated(job):
 
 @needs_bash
 def test_bind_stops_when_something_is_missing(job):
-    result, _ = job("bind", STUB_MISSING="gpnip_backfill")
+    result, calls = job("bind", STUB_JOBS=jobs("gpnip_lakehouse"))
     assert result.returncode != 0 and "no job called gpnip_backfill" in result.stderr
+    assert not [c for c in calls if "deployment bind" in c]
 
 
 @needs_bash
