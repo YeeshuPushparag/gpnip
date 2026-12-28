@@ -1,0 +1,100 @@
+resources:
+  jobs:
+    # The daily batch: files and Kafka to Bronze, Silver, Gold, then the checks.
+    gpnip_lakehouse:
+      name: gpnip_lakehouse
+      max_concurrent_runs: 1
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      parameters:
+        - name: data_bucket
+          default: ${var.data_bucket}
+        - name: kafka_brokers
+          default: ${var.kafka_brokers}
+      tasks:
+        - task_key: bronze_files
+          notebook_task:
+            notebook_path: ../notebooks/bronze/01_load_files.py
+        - task_key: bronze_kafka
+          notebook_task:
+            notebook_path: ../notebooks/bronze/02_load_kafka.py
+        - task_key: silver_reference
+          depends_on:
+            - task_key: bronze_files
+          notebook_task:
+            notebook_path: ../notebooks/silver/01_reference.py
+        - task_key: silver_events
+          depends_on:
+            - task_key: bronze_kafka
+          notebook_task:
+            notebook_path: ../notebooks/silver/02_events.py
+        - task_key: silver_transactions
+          depends_on:
+            - task_key: bronze_files
+          notebook_task:
+            notebook_path: ../notebooks/silver/03_transactions.py
+        - task_key: silver_payments
+          depends_on:
+            - task_key: silver_events
+            - task_key: silver_transactions
+          notebook_task:
+            notebook_path: ../notebooks/silver/04_payments.py
+        - task_key: gold_dimensions
+          depends_on:
+            - task_key: silver_reference
+          notebook_task:
+            notebook_path: ../notebooks/gold/01_dimensions.py
+        - task_key: gold_facts
+          depends_on:
+            - task_key: silver_payments
+            - task_key: gold_dimensions
+          notebook_task:
+            notebook_path: ../notebooks/gold/02_facts.py
+        - task_key: gold_results
+          depends_on:
+            - task_key: gold_facts
+          notebook_task:
+            notebook_path: ../notebooks/gold/03_results.py
+        - task_key: checks
+          depends_on:
+            - task_key: gold_results
+          notebook_task:
+            notebook_path: ../notebooks/03_checks.py
+
+    # Events of old batches from S3, without Kafka; then the whole daily job.
+    gpnip_backfill:
+      name: gpnip_backfill
+      max_concurrent_runs: 1
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      parameters:
+        # Empty on purpose: a run without a batch stops with an error.
+        - name: batch
+          default: ""
+        - name: data_bucket
+          default: ${var.data_bucket}
+      tasks:
+        - task_key: backfill
+          notebook_task:
+            notebook_path: ../notebooks/04_backfill.py
+        - task_key: lakehouse
+          depends_on:
+            - task_key: backfill
+          run_job_task:
+            job_id: ${resources.jobs.gpnip_lakehouse.id}
+
+    # Keeps the live pipeline on. Paused: resume it only while live data is sent,
+    # because it uses compute all the time. A deployment pauses it again.
+    gpnip_live_stream:
+      name: gpnip_live_stream
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      continuous:
+        pause_status: PAUSED
+      tasks:
+        - task_key: live
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.gpnip_live.id}

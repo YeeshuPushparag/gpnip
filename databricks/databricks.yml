@@ -1,0 +1,23 @@
+# The Databricks side of GPNIP: notebooks, the live pipeline and the jobs that run them.
+bundle:
+  name: gpnip
+
+include:
+  - resources/*.yml
+
+# No defaults: these values belong to one installation, and this repository is public.
+# Jenkins sets them as BUNDLE_VAR_kafka_brokers and BUNDLE_VAR_data_bucket.
+variables:
+  kafka_brokers:
+    description: Public addresses of the Kafka cluster, with a comma between them. A new cluster has new ones.
+  data_bucket:
+    description: S3 bucket with the simulator's files.
+
+# The address of the workspace and the login come from the environment
+# (DATABRICKS_HOST, DATABRICKS_TOKEN), never from a file.
+targets:
+  prod:
+    default: true
+    mode: production
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}

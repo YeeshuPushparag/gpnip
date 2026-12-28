@@ -1,0 +1,48 @@
+# Databricks
+
+Everything that runs in Databricks, as a bundle (Declarative Automation Bundles).
+
+| Path | Content |
+|---|---|
+| `databricks.yml` | the bundle, its variables and its target |
+| `resources/jobs.yml` | the daily job, the backfill and the job that keeps the live pipeline on |
+| `resources/pipeline.yml` | the live pipeline |
+| `notebooks/` | set-up, Bronze, Silver, Gold, checks, backfill, security, monitoring |
+| `pipeline/live.py` | live events from Kafka, and the history of every customer |
+| `src/lakehouse/` | functions shared by the notebooks, tested in `tests/contracts` |
+
+## Jobs
+
+| Job | Starts | Does |
+|---|---|---|
+| `gpnip_lakehouse` | by hand | files and Kafka to Bronze, Silver, Gold, then the checks |
+| `gpnip_backfill` | by hand, with `batch` (`2` or `1-9`) | events from S3 to Bronze, then the daily job |
+| `gpnip_live_stream` | paused; resume it while live data is sent | keeps the live pipeline on |
+
+These notebooks belong to no job and are run by hand: `01_setup`, `bronze/03_customer_changes`,
+`05_security`, `06_monitoring` and `07_delete_customer`.
+
+## Values that are not in the code
+
+| Value | Where it comes from |
+|---|---|
+| Kafka addresses | `BUNDLE_VAR_kafka_brokers`; a new cluster has new ones |
+| Bucket | `BUNDLE_VAR_data_bucket`; its name contains the AWS account id |
+| Workspace and login | `DATABRICKS_HOST` and `DATABRICKS_TOKEN` |
+| Key for the hash codes | the Databricks secret `gpnip/hash_key` |
+
+A notebook gets the first two from its job. To run it by hand, fill in the boxes at the top.
+
+## Rules
+
+- **Edit here, not in the workspace.** The next deployment overwrites the deployed files.
+- **The pipeline owns its tables.** Deleting it would delete them, so the bundle refuses to
+  (`prevent_destroy`). An existing pipeline must be bound before the first deployment.
+- **Functions for `foreachBatch` stay in their notebook.** They run on another machine, which
+  cannot import `src/`.
+
+## Tests
+
+`python -m pytest` checks the bundle and the shared functions. The Spark tests need
+`pip install -r requirements/spark.txt` and Java 17 or 21; without them they are skipped.
+Jenkins always runs them.

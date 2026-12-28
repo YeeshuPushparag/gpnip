@@ -1,0 +1,221 @@
+"""The Databricks bundle: jobs, pipeline, notebooks and what must not be in them."""
+import ast
+import re
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+BUNDLE = ROOT / "databricks"
+NOTEBOOKS = sorted((BUNDLE / "notebooks").rglob("*.py"))
+FILES = sorted(p for p in BUNDLE.rglob("*") if p.is_file() and p.suffix in {".py", ".yml", ".md"})
+
+sys.path.insert(0, str(BUNDLE / "src"))
+from lakehouse.batches import batch_files  # noqa: E402
+from lakehouse.topics import DOMAINS, bronze_table, cluster_id  # noqa: E402
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
+def load(name):
+    return yaml.safe_load(read(BUNDLE / name))
+
+
+CONFIG = load("databricks.yml")
+JOBS = load("resources/jobs.yml")["resources"]["jobs"]
+PIPELINE = load("resources/pipeline.yml")["resources"]["pipelines"]["gpnip_live"]
+LAKEHOUSE = {task["task_key"]: task for task in JOBS["gpnip_lakehouse"]["tasks"]}
+
+
+def after(task):
+    return {d["task_key"] for d in task.get("depends_on", [])}
+
+
+def cells(path):
+    head, *rest = read(path).split("\n", 1)
+    assert head == "# Databricks notebook source"
+    return [c.strip("\n") for c in rest[0].split("# COMMAND ----------")]
+
+
+# --- jobs ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("job", JOBS)
+def test_every_notebook_of_a_job_exists(job):
+    for task in JOBS[job]["tasks"]:
+        if "notebook_task" in task:
+            path = BUNDLE / "resources" / task["notebook_task"]["notebook_path"]
+            assert path.resolve() in NOTEBOOKS, task["task_key"]
+
+
+def test_the_daily_job_runs_in_the_right_order():
+    assert {name: after(task) for name, task in LAKEHOUSE.items()} == {
+        "bronze_files": set(),
+        "bronze_kafka": set(),
+        "silver_reference": {"bronze_files"},
+        "silver_events": {"bronze_kafka"},
+        "silver_transactions": {"bronze_files"},
+        "silver_payments": {"silver_events", "silver_transactions"},
+        "gold_dimensions": {"silver_reference"},
+        "gold_facts": {"silver_payments", "gold_dimensions"},
+        "gold_results": {"gold_facts"},
+        "checks": {"gold_results"},
+    }
+
+
+@pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill"])
+def test_two_runs_never_share_a_checkpoint(job):
+    assert JOBS[job]["max_concurrent_runs"] == 1
+
+
+@pytest.mark.parametrize("job", JOBS)
+def test_every_job_reports_a_failure(job):
+    assert JOBS[job]["email_notifications"]["on_failure"] == ["${workspace.current_user.userName}"]
+
+
+def test_a_backfill_without_a_batch_cannot_start_by_accident():
+    parameters = {p["name"]: p["default"] for p in JOBS["gpnip_backfill"]["parameters"]}
+    assert parameters["batch"] == ""
+
+
+def test_a_backfill_ends_with_the_daily_job():
+    lakehouse = JOBS["gpnip_backfill"]["tasks"][-1]
+    assert lakehouse["run_job_task"]["job_id"] == "${resources.jobs.gpnip_lakehouse.id}"
+    assert after(lakehouse) == {"backfill"}
+
+
+def test_the_live_stream_is_deployed_switched_off():
+    assert JOBS["gpnip_live_stream"]["continuous"]["pause_status"] == "PAUSED"
+
+
+@pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill"])
+def test_a_job_sends_every_parameter_its_notebooks_read(job):
+    sent = {p["name"] for p in JOBS[job]["parameters"]}
+
+    for task in JOBS[job]["tasks"]:
+        if "notebook_task" in task:
+            text = read(BUNDLE / "resources" / task["notebook_task"]["notebook_path"])
+            assert set(re.findall(r'widgets\.get\("(\w+)"\)', text)) <= sent, task["task_key"]
+
+
+# --- pipeline -----------------------------------------------------------------
+
+def test_the_pipeline_keeps_its_name_and_place():
+    # A new name or catalog could mean a second pipeline with empty tables.
+    assert (PIPELINE["name"], PIPELINE["catalog"], PIPELINE["schema"]) == ("gpnip_live", "gpnip", "realtime")
+
+
+def test_the_pipeline_cannot_be_deleted_by_a_deployment():
+    assert PIPELINE["lifecycle"]["prevent_destroy"] is True
+
+
+def test_the_pipeline_gets_the_brokers_it_reads():
+    text = read(BUNDLE / "pipeline" / "live.py")
+    assert set(re.findall(r'spark\.conf\.get\("([\w.]+)"\)', text)) == set(PIPELINE["configuration"])
+
+
+def test_the_pipeline_never_reads_kafka_from_the_beginning():
+    assert '.option("startingOffsets", "latest")' in read(BUNDLE / "pipeline" / "live.py")
+
+
+def test_a_deleted_customer_does_not_stop_the_pipeline():
+    assert '.option("skipChangeCommits", "true")' in read(BUNDLE / "pipeline" / "live.py")
+
+
+# --- values that do not belong in the code --------------------------------------
+
+def test_no_variable_has_a_value_in_the_repository():
+    assert set(CONFIG["variables"]) == {"kafka_brokers", "data_bucket"}
+    assert not [name for name, v in CONFIG["variables"].items() if "default" in v]
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.relative_to(BUNDLE).as_posix())
+def test_no_account_workspace_or_person_is_written_down(path):
+    text = read(path)
+    assert not re.search(r"\b\d{12}\b", text), "AWS account id"
+    assert not re.search(r"dbc-[0-9a-f]{8}|cloud\.databricks\.com", text), "workspace address"
+    assert not re.search(r"\bdapi[0-9a-f]{8}", text), "Databricks token"
+    assert not re.search(r"[\w.]+@(?!example\.test)[\w-]+\.\w+", text), "email address"
+
+
+def test_no_kafka_address_is_written_down():
+    assert [p.name for p in FILES if "amazonaws.com" in read(p)] == []
+
+
+# --- notebooks ------------------------------------------------------------------
+
+@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.relative_to(BUNDLE).as_posix())
+def test_every_python_cell_can_be_read(path):
+    for cell in cells(path):
+        lines = cell.split("\n")
+
+        if lines[0].startswith("# MAGIC %"):
+            assert all(line.startswith("# MAGIC") for line in lines), "SQL and Python in one cell"
+        else:
+            assert "# MAGIC" not in cell
+            ast.parse(cell)
+
+
+@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.relative_to(BUNDLE).as_posix())
+def test_a_notebook_finds_the_shared_functions(path):
+    text = read(path)
+
+    if "from lakehouse" in text:
+        up = re.search(r'os\.path\.abspath\("([./]+src)"\)', text).group(1)
+        assert (path.parent / up).resolve() == BUNDLE / "src"
+        assert text.index("sys.path.append") < text.index("from lakehouse")
+
+
+@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.relative_to(BUNDLE).as_posix())
+def test_all_imports_are_in_the_first_python_cell(path):
+    python = [c for c in cells(path) if not c.startswith("# MAGIC")]
+
+    for cell in python[1:]:
+        found = [n for n in ast.walk(ast.parse(cell)) if isinstance(n, (ast.Import, ast.ImportFrom))]
+        assert not found, "an import below the first Python cell"
+
+
+def test_a_stream_does_not_depend_on_the_shared_functions():
+    # foreachBatch runs on another machine, where src/ cannot be imported.
+    text = read(BUNDLE / "notebooks" / "silver" / "02_events.py")
+    assert "def save_events" in text
+
+
+# --- shared functions -------------------------------------------------------------
+
+def test_the_name_of_the_checkpoints_comes_from_the_cluster():
+    # Another name would read the whole cluster again.
+    brokers = ",".join(f"b-{n}-public.gpnipkafka.abc123.c2.kafka.eu-west-1.amazonaws.com:9198" for n in (1, 2))
+    assert cluster_id(brokers) == "abc123"
+
+
+@pytest.mark.parametrize("brokers", ["", "localhost:9092", "b-1.other.abc.c2.kafka.amazonaws.com:9198"])
+def test_an_address_of_something_else_is_refused(brokers):
+    with pytest.raises(ValueError):
+        cluster_id(brokers)
+
+
+def test_the_tables_of_the_topics():
+    assert [bronze_table(d) for d in DOMAINS] == [
+        "gpnip.bronze.authorizations_raw", "gpnip.bronze.clearing_raw",
+        "gpnip.bronze.settlements_raw", "gpnip.bronze.refunds_raw",
+        "gpnip.bronze.disputes_raw", "gpnip.bronze.fraud_signals_raw",
+    ]
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("2", ["batch-002.jsonl"]),
+    (" 10 ", ["batch-010.jsonl"]),
+    ("1-3", ["batch-001.jsonl", "batch-002.jsonl", "batch-003.jsonl"]),
+])
+def test_the_files_of_a_backfill(value, expected):
+    assert batch_files(value) == expected
+
+
+@pytest.mark.parametrize("value", ["", "abc", "0", "3-1", "1-", "-2", "1-2-3", "1.5", "1'); DROP"])
+def test_a_wrong_batch_is_refused(value):
+    with pytest.raises(ValueError):
+        batch_files(value)

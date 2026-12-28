@@ -26,7 +26,8 @@ or stored.
 | AWS foundation (Terraform), Jenkins CI, S3 delivery | Done |
 | Kafka: MSK cluster (Terraform, manual Jenkins job), producer and check, server commands | Done |
 | Airflow on Amazon MWAA (Terraform, manual Jenkins job), first workflow | Done, Databricks step to be added |
-| Databricks | In progress |
+| Databricks: Bronze, Silver and Gold, live pipeline, security, monitoring | Done |
+| Databricks as a bundle in this repository | Done, deployment through Jenkins to be added |
 
 ## Repository layout
 
@@ -34,6 +35,7 @@ or stored.
 simulation/    payment simulator (entities, engines, lifecycle, reconciliation)
 producers/     sends a batch from S3 to Kafka, and checks that it arrived
 schemas/       canonical event contract (JSON Schema) and examples
+databricks/    notebooks, live pipeline and jobs, as a Databricks bundle
 docs/          data dictionary and design decisions
 tests/         contract and integration tests
 ```

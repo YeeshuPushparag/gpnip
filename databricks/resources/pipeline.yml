@@ -1,0 +1,18 @@
+resources:
+  pipelines:
+    gpnip_live:
+      name: gpnip_live
+      catalog: gpnip
+      schema: realtime
+      serverless: true
+      # One run reads what is new and stops. The job gpnip_live_stream keeps it on.
+      continuous: false
+      root_path: ../pipeline
+      libraries:
+        - glob:
+            include: ../pipeline/**
+      configuration:
+        gpnip.kafka_brokers: ${var.kafka_brokers}
+      # The pipeline owns its tables: deleting it would delete them too.
+      lifecycle:
+        prevent_destroy: true
