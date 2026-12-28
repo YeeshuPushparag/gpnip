@@ -19,7 +19,8 @@ the live pipeline with its tables and three jobs. The repository is public.
 4. **Values are looked up, not stored.** The bucket follows from the AWS account. The Kafka
    addresses come from the cluster, read with the role `gpnip-terraform-platform`, which
    may see it already.
-5. **The Databricks CLI runs from its official image**, with a fixed version.
+5. **The Databricks CLI has a fixed version** and is checked against the published
+   checksum. It is downloaded, because its container image is no longer published.
 6. **Login with a personal token** kept as a Jenkins credential. A company would use a
    service principal with only the rights it needs. Here the user owns every table, and a
    second identity would need rights on all of them.

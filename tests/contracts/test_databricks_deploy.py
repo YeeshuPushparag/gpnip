@@ -1,12 +1,15 @@
 """Deploying the Databricks bundle: the script, the plan check and the two Jenkins jobs.
 
-``ci/databricks.sh`` is run for real with stand-ins for docker (the Databricks CLI) and aws.
+``ci/databricks.sh`` is run for real with stand-ins for the Databricks CLI, its download and aws.
 """
+import hashlib
+import io
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -65,8 +68,8 @@ def test_only_the_exact_name_counts():
 
 # ---- the script ----
 
-DOCKER = r'''
-echo "docker $*" >> "$STUB_LOG"
+CLI = r'''
+echo "cli $*" >> "$STUB_LOG"
 echo "brokers $BUNDLE_VAR_kafka_brokers bucket $BUNDLE_VAR_data_bucket" >> "$STUB_LOG"
 for last in "$@"; do [ "$before" = --name ] && name="$last"; before="$last"; done
 case "$*" in
@@ -89,6 +92,16 @@ esac
 '''
 
 
+CURL = r'''
+echo "curl ${*: -1}" >> "$STUB_LOG"
+while [ "$1" != -o ]; do shift; done
+cp "$STUB_DOWNLOADS/$(basename "$3")" "$2"
+'''
+
+ARCHIVE = "databricks_cli_1.33.0_linux_amd64.tar.gz"
+SUMS = "databricks_cli_1.33.0_SHA256SUMS"
+
+
 @pytest.fixture
 def job(tmp_path):
     project, tools, log = tmp_path / "project", tmp_path / "bin", tmp_path / "log"
@@ -99,9 +112,21 @@ def job(tmp_path):
     for name in ("databricks.sh", "databricks_plan.py"):
         shutil.copy(ROOT / "ci" / name, project / "ci")
 
-    for name, body in (("docker", DOCKER), ("aws", AWS)):
+    for name, body in (("curl", CURL), ("aws", AWS)):
         (tools / name).write_text("#!/bin/bash\n" + body, encoding="utf-8")
         (tools / name).chmod(0o755)
+
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    program = ("#!/bin/bash\n" + CLI).encode()
+
+    with tarfile.open(downloads / ARCHIVE, "w:gz") as archive:
+        entry = tarfile.TarInfo("databricks")
+        entry.size, entry.mode = len(program), 0o755
+        archive.addfile(entry, io.BytesIO(program))
+
+    digest = hashlib.sha256((downloads / ARCHIVE).read_bytes()).hexdigest()
+    (downloads / SUMS).write_text(f"{'0' * 64}  another.zip\n{digest}  {ARCHIVE}\n")
 
     # The tests' own Python, because the slim container has no other.
     (tools / "python3").symlink_to(sys.executable)
@@ -111,12 +136,14 @@ def job(tmp_path):
         result = subprocess.run(
             ["bash", "ci/databricks.sh", action], cwd=project, text=True, capture_output=True,
             env={"PATH": f"{tools}:/usr/bin:/bin", "STUB_LOG": str(log),
+                 "HOME": str(tmp_path / "home"), "STUB_DOWNLOADS": str(downloads),
                  "DATABRICKS_HOST": "https://workspace", "DATABRICKS_TOKEN": "secret-token",
                  "STUB_ACTION": "update", "STUB_SUMMARY": "{}", "STUB_MISSING": "", **env})
-        calls = re.findall(r"ghcr\.io/databricks/cli:\S+ (.+)", log.read_text())
+        calls = re.findall(r"^cli (.+)", log.read_text(), re.M)
         return result, calls
 
-    run.project, run.log = project, log
+    run.project, run.log, run.downloads = project, log, downloads
+    run.home = tmp_path / "home"
     return run
 
 
@@ -212,8 +239,25 @@ def test_without_a_login_it_says_what_to_add(job):
     assert result.returncode != 0 and "gpnip-databricks-token" in result.stderr
 
 
+@needs_bash
+def test_the_command_line_is_downloaded_only_once(job):
+    job("plan")
+    assert job.log.read_text().count("curl https://github.com/databricks/cli/releases/") == 2
+    job("plan")
+    assert "curl" not in job.log.read_text()
+
+
+@needs_bash
+@pytest.mark.parametrize("sums", ["", f"{'0' * 64}  {ARCHIVE}\n"])
+def test_a_download_that_is_not_the_published_one_is_never_run(job, sums):
+    (job.downloads / SUMS).write_text(sums)
+    result, calls = job("deploy")
+    assert result.returncode != 0 and calls == []
+    assert not list(job.home.rglob("databricks"))
+
+
 def test_the_command_line_has_a_fixed_version():
-    assert re.search(r'DATABRICKS_IMAGE="ghcr\.io/databricks/cli:v\d+\.\d+\.\d+"', SCRIPT)
+    assert re.search(r'CLI_VERSION="\d+\.\d+\.\d+"', SCRIPT)
 
 
 # ---- the two jobs ----

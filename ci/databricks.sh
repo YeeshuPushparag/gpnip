@@ -6,11 +6,12 @@
 #
 # Needs DATABRICKS_HOST and DATABRICKS_TOKEN (Jenkins credentials). Everything else is
 # looked up: the bucket from the AWS account, the Kafka addresses from the running cluster.
-# The Databricks CLI runs from its official image, so nothing is installed on the server.
+# The Databricks CLI is downloaded once, checked, and kept in Jenkins' own folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DATABRICKS_IMAGE="ghcr.io/databricks/cli:v1.33.0"
+CLI_VERSION="1.33.0"
+CLI="$HOME/.cache/gpnip/databricks-$CLI_VERSION/databricks"
 CLUSTER="gpnip-kafka"
 # In the project root: everything inside databricks/ is uploaded.
 PLAN="databricks-plan.json"
@@ -19,13 +20,28 @@ SUMMARY="databricks-summary.txt"
 : "${DATABRICKS_HOST:?add the Jenkins credential gpnip-databricks-host}"
 : "${DATABRICKS_TOKEN:?add the Jenkins credential gpnip-databricks-token}"
 
-# -e NAME without a value passes it on without showing it in the process list.
+# Databricks no longer publishes a container for its CLI, only this download.
+install_cli() {
+    [ -x "$CLI" ] && return
+
+    local archive="databricks_cli_${CLI_VERSION}_linux_amd64.tar.gz" folder
+    local source="https://github.com/databricks/cli/releases/download/v${CLI_VERSION}"
+    folder="$(mktemp -d)"
+
+    curl -fsSL --retry 3 -o "$folder/$archive" "$source/$archive"
+    curl -fsSL --retry 3 -o "$folder/sums" "$source/databricks_cli_${CLI_VERSION}_SHA256SUMS"
+    # Stops here if the download is damaged or is not the published file.
+    (cd "$folder" && grep " ${archive}\$" sums | sha256sum -c -)
+    tar -xzf "$folder/$archive" -C "$folder"
+
+    # Moved in one step, so a build that is cut off leaves no half program behind.
+    mkdir -p "$(dirname "$CLI")"
+    mv "$folder/databricks" "$CLI"
+    rm -rf "$folder"
+}
+
 databricks() {
-    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
-        -e DATABRICKS_HOST -e DATABRICKS_TOKEN \
-        -e BUNDLE_VAR_data_bucket -e BUNDLE_VAR_kafka_brokers \
-        -v "$PWD":/project -w /project/databricks \
-        "$DATABRICKS_IMAGE" "$@"
+    (cd databricks && "$CLI" "$@")
 }
 
 # The server's own role cannot see Kafka; gpnip-terraform-platform can (ADR 0021).
@@ -100,6 +116,10 @@ bind() {
         databricks bundle deployment bind "$key" "$id" --auto-approve
     fi
 }
+
+case "${1:-}" in
+plan | bind | deploy) install_cli ;;
+esac
 
 case "${1:-}" in
 plan)
