@@ -10,12 +10,15 @@ from databricks.sdk import WorkspaceClient
 # COMMAND ----------
 
 w = WorkspaceClient()
-pipeline = next(iter(w.pipelines.list_pipelines(filter="name LIKE 'gpnip_live'")))
+
+# The live job knows which pipeline it runs.
+live_job = next(iter(w.jobs.list(name="gpnip_live_stream", expand_tasks=True)))
+pipeline_id = live_job.settings.tasks[0].pipeline_task.pipeline_id
 
 spark.sql(f"""
     CREATE OR REPLACE VIEW gpnip.monitoring.pipeline_log
     COMMENT 'Everything the pipeline gpnip_live wrote about its own runs'
-    AS SELECT * FROM event_log('{pipeline.pipeline_id}')
+    AS SELECT * FROM event_log('{pipeline_id}')
 """)
 
 # COMMAND ----------

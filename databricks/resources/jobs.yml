@@ -89,6 +89,7 @@ resources:
     # because it uses compute all the time. A deployment pauses it again.
     gpnip_live_stream:
       name: gpnip_live_stream
+      performance_target: PERFORMANCE_OPTIMIZED
       email_notifications:
         on_failure:
           - ${workspace.current_user.userName}

@@ -84,9 +84,11 @@ plan() {
     rm -f "$PLAN" "$SUMMARY"
     databricks bundle validate --strict
     databricks bundle plan
-    databricks bundle plan -o json >"$PLAN"
-    # Stops here if the plan would create a second pipeline or delete anything.
-    python3 ci/databricks_plan.py check "$PLAN" | tee "$SUMMARY"
+    databricks bundle plan -o json >"$PLAN.unchecked"
+    # Stops here if the plan could cost data. Only a checked plan gets the name that
+    # deploy looks for.
+    python3 ci/databricks_plan.py check "$PLAN.unchecked" | tee "$SUMMARY"
+    mv "$PLAN.unchecked" "$PLAN"
 }
 
 # bind <name in the bundle> <id in the workspace>

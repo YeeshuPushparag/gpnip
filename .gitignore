@@ -245,5 +245,5 @@ terraform/*/tfplan
 terraform/*/plan.txt
 terraform/*/summary.txt
 errored.tfstate
-databricks-plan.json
+databricks-plan.json*
 databricks-summary.txt

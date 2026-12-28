@@ -7,6 +7,12 @@ import sys
 from collections import Counter
 
 
+def moved(step):
+    """Which of the pipeline's default places this step would change."""
+    return [name for name in ("catalog", "schema")
+            if step.get("changes", {}).get(name, {}).get("action") == "update"]
+
+
 def problems(plan):
     """Why this plan must not be deployed. An empty list means it may."""
     found = []
@@ -17,6 +23,9 @@ def problems(plan):
         if action == "create" and name.startswith("resources.pipelines."):
             found.append(f"{name}: would make a new pipeline with empty tables. "
                          "Run the job gpnip-databricks with ACTION = bind first")
+        elif name.startswith("resources.pipelines.") and moved(step):
+            found.append(f"{name}: {' and '.join(moved(step))} would change, and the event log "
+                         "would start again somewhere else")
         elif "delete" in action or "recreate" in action:
             found.append(f"{name}: would be deleted ({action})")
 

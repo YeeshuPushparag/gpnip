@@ -38,7 +38,7 @@ def stage(text, name):
 @pytest.mark.parametrize("plan", [
     {},
     {LIVE: {"action": "skip"}},
-    {LIVE: {"action": "update"}, "resources.jobs.a": {"action": "create"}},
+    {LIVE: {"action": "update", "changes": {"catalog": {"action": "skip"}}}, "resources.jobs.a": {"action": "create"}},
 ])
 def test_a_harmless_plan_is_allowed(plan):
     assert databricks_plan.problems(plan) == []
@@ -49,6 +49,8 @@ def test_a_harmless_plan_is_allowed(plan):
     {LIVE: {"action": "recreate"}},
     {LIVE: {"action": "delete"}},
     {"resources.jobs.a": {"action": "delete"}},
+    {LIVE: {"action": "update", "changes": {"catalog": {"action": "update"}}}},
+    {LIVE: {"action": "update", "changes": {"schema": {"action": "update"}}}},
 ])
 def test_a_plan_that_could_cost_data_is_refused(plan):
     assert len(databricks_plan.problems(plan)) == 1
@@ -210,6 +212,14 @@ def test_deploy_without_a_plan_makes_and_checks_one(job):
 @pytest.mark.parametrize("action", ["create", "recreate", "delete"])
 def test_a_dangerous_plan_is_never_deployed(job, action):
     result, calls = job("deploy", STUB_ACTION=action)
+    assert result.returncode != 0
+    assert not [c for c in calls if c.startswith("bundle deploy ")]
+
+
+@needs_bash
+def test_a_refused_plan_is_not_used_by_a_later_deploy(job):
+    assert job("plan", STUB_ACTION="recreate")[0].returncode != 0
+    result, calls = job("deploy", STUB_ACTION="recreate")
     assert result.returncode != 0
     assert not [c for c in calls if c.startswith("bundle deploy ")]
 

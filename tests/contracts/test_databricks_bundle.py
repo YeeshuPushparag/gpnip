@@ -104,8 +104,17 @@ def test_a_job_sends_every_parameter_its_notebooks_read(job):
 # --- pipeline -----------------------------------------------------------------
 
 def test_the_pipeline_keeps_its_name_and_place():
-    # A new name or catalog could mean a second pipeline with empty tables.
-    assert (PIPELINE["name"], PIPELINE["catalog"], PIPELINE["schema"]) == ("gpnip_live", "gpnip", "realtime")
+    # Another default place would start a new event log.
+    assert (PIPELINE["name"], PIPELINE["catalog"], PIPELINE["schema"]) == ("gpnip_live", "workspace", "default")
+
+
+def test_every_table_of_the_pipeline_has_its_full_name():
+    text = read(BUNDLE / "pipeline" / "live.py")
+    tables = re.findall(r'(?:dp\.table|dp\.materialized_view|create_streaming_table)\(\s*name="([^"]+)"', text)
+    assert sorted(tables) == [
+        "gpnip.realtime.events", "gpnip.realtime.events_raw",
+        "gpnip.realtime.payments_per_minute", "gpnip.silver.customer_history",
+    ]
 
 
 def test_the_pipeline_cannot_be_deleted_by_a_deployment():

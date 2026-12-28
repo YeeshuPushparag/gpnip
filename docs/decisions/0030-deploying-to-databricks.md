@@ -15,6 +15,7 @@ the live pipeline with its tables and three jobs. The repository is public.
 2. **The existing pipeline and jobs are taken over once** with `bundle deployment bind`.
    Before every deployment the plan is read by a program: creating a pipeline or deleting
    anything stops it. The tables belong to the pipeline, so a wrong plan would cost data.
+   Changing the pipeline's default catalog or schema stops it too: its event log is there.
 3. **What was shown is what runs.** The saved plan is deployed.
 4. **Values are looked up, not stored.** The bucket follows from the AWS account. The Kafka
    addresses come from the cluster, read with the role `gpnip-terraform-platform`, which

@@ -2,9 +2,13 @@ resources:
   pipelines:
     gpnip_live:
       name: gpnip_live
-      catalog: gpnip
-      schema: realtime
+      # Only the defaults the pipeline was created with. Every table in pipeline/ has its
+      # full name, so nothing is written here except the pipeline's own event log. Another
+      # place would start a new log and lose sight of the old one.
+      catalog: workspace
+      schema: default
       serverless: true
+      photon: true
       # One run reads what is new and stops. The job gpnip_live_stream keeps it on.
       continuous: false
       root_path: ../pipeline
