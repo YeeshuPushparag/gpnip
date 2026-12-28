@@ -3,13 +3,15 @@
 This is the pipeline that runs on every push. The manual job for Kafka
 (`ci/platform.sh`) is described in `jenkins/README.md`.
 
-`Jenkinsfile` (project root) runs three stages on the Jenkins server:
+`Jenkinsfile` (project root) runs these stages on the Jenkins server:
 
 1. **Test**: `ci/run-tests.sh` runs all tests in a clean `python:3.12-slim` container.
 2. **Build image**: `ci/image.sh build` builds the generator image and runs a
    200-transaction simulation inside it, and checks that the Kafka programs load. Skipped when ECR already has the tag.
 3. **Push image** (branch `main` only): `ci/image.sh push` pushes it to the ECR
    repository `gpnip-generator`.
+4. **Deploy to Databricks** (branch `main` only, when `databricks/` changed):
+   `ci/databricks.sh deploy`. Its set-up is in `jenkins/README.md`.
 
 The image tag is `src-` plus a short hash of the files that go into the image
 (`simulation/`, `producers/`, `schemas/`, `requirements/generator.txt`, `Dockerfile`,
@@ -19,9 +21,10 @@ nothing is built or pushed; only the tests run. `bash ci/image.sh tag` prints th
 first produced an image is stored in its `git.commit` label
 (`docker inspect <image>`).
 
-There are no stored passwords or keys. The Jenkins server's own IAM role
+The only stored secret is the Databricks token (ADR 0030); there are no AWS keys. The Jenkins server's own IAM role
 (`gpnip-jenkins`) has the ECR push permission, and may switch to
-`gpnip-terraform-platform` for the manual MSK job (ADR 0021).
+`gpnip-terraform-platform` for the manual jobs and to look up the
+Kafka addresses (ADR 0021).
 
 ## One-time setup in Jenkins (the repo is public, so no credentials)
 

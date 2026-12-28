@@ -1,0 +1,79 @@
+// GPNIP Databricks job: show, take over or deploy the bundle in databricks/.
+//
+// Started by hand only: Build with Parameters. Do not add a webhook or schedule; the
+// Jenkinsfile in the project root deploys after a push. The work is done by
+// ci/databricks.sh. Set-up and use: jenkins/README.md.
+pipeline {
+    agent any
+
+    parameters {
+        choice(name: 'ACTION', choices: ['plan', 'bind', 'deploy'],
+               description: 'plan shows what would change and changes nothing. bind is needed once: the bundle takes over the pipeline and jobs that exist already. deploy uploads the code and updates the jobs; it waits for your approval and starts nothing.')
+    }
+
+    options {
+        timestamps()
+        timeout(time: 1, unit: 'HOURS')
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+    }
+
+    environment {
+        AWS_DEFAULT_REGION = 'ap-south-1'
+        DATABRICKS_HOST    = credentials('gpnip-databricks-host')
+        DATABRICKS_TOKEN   = credentials('gpnip-databricks-token')
+    }
+
+    stages {
+        stage('Take over') {
+            when {
+                expression { params.ACTION == 'bind' }
+            }
+            steps {
+                sh 'bash ci/databricks.sh bind'
+            }
+        }
+
+        stage('Plan') {
+            steps {
+                script {
+                    // The very first build has no parameters yet, so it plans.
+                    currentBuild.description = params.ACTION ?: 'plan'
+                }
+                sh 'bash ci/databricks.sh plan'
+            }
+        }
+
+        stage('Approve') {
+            when {
+                expression { params.ACTION == 'deploy' }
+            }
+            steps {
+                script {
+                    def summary = readFile('databricks-summary.txt').trim()
+                    currentBuild.description = "deploy: ${summary}"
+
+                    // No answer means no change: the build is aborted.
+                    timeout(time: 15, unit: 'MINUTES') {
+                        input message: "Deploy? ${summary}. Read the Plan stage first.", ok: 'Yes, deploy'
+                    }
+                }
+            }
+        }
+
+        stage('Deploy') {
+            when {
+                expression { params.ACTION == 'deploy' }
+            }
+            steps {
+                sh 'bash ci/databricks.sh deploy'
+            }
+        }
+    }
+
+    post {
+        cleanup {
+            cleanWs()
+        }
+    }
+}

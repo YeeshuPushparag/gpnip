@@ -50,9 +50,16 @@ def test_push_only_happens_on_main():
 def test_no_credentials_in_the_pipeline_files():
     text = JENKINSFILE + "".join(p.read_text(encoding="utf-8") for p in SCRIPTS)
 
-    assert not re.search(r"AKIA[0-9A-Z]{16}", text)
-    assert not re.search(r"aws_secret_access_key|AWS_SECRET_ACCESS_KEY", text, re.I)
-    assert "credentials(" not in text
+    assert not re.search(r"(AKIA|ASIA)[0-9A-Z]{16}|dapi[0-9a-f]{8}", text)
+    # A key may only be handed on from a variable, never written down.
+    assert set(re.findall(r"aws_secret_access_key\S*", text, re.I)) <= {'AWS_SECRET_ACCESS_KEY="$KEY"'}
+
+
+def test_jenkins_stores_only_the_login_to_databricks():
+    names = re.findall(r"credentials\('([^']+)'\)", JENKINSFILE)
+
+    assert names == ["gpnip-databricks-host", "gpnip-databricks-token"]
+    assert JENKINSFILE.count("credentials(") == 2
 
 
 @needs_bash

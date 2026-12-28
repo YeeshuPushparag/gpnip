@@ -63,7 +63,45 @@ Set it up like the platform job, with the name `gpnip-generator` and the script 
 - `destroy` deletes the server and its disk. Batches in S3 and images in ECR stay.
 - To save money for an evening, stopping the server in the EC2 console is enough.
 
-## If something goes wrong (all three jobs)
+# The Databricks job
+
+`databricks.Jenkinsfile` deploys the bundle in `databricks/` by hand. The `Jenkinsfile` in
+the project root does the same by itself after a push to `main` that changes something in
+`databricks/`. Both use `ci/databricks.sh`.
+
+## One-time setup
+
+1. **First close the door for strangers.** Job `gpnip`, **Configure**, Branch Sources:
+   remove **Discover pull requests from forks**, Save. The repository is public, and a pull
+   request can bring its own `Jenkinsfile`, which could read the token below.
+2. In Databricks: your name at the top, **Settings**, **Developer**, **Manage** next to
+   **Access tokens**, **Generate new token**. Name `jenkins`, lifetime 30 days; if it asks
+   for a scope, all APIs. Copy the token; it is shown once.
+3. In Jenkins: **Manage Jenkins**, **Credentials**, **System**, **Global credentials**,
+   **Add Credentials**, kind **Secret text**, twice:
+
+   | ID | Secret |
+   |---|---|
+   | `gpnip-databricks-token` | the token |
+   | `gpnip-databricks-host` | the address of the workspace: `https://` up to `.com`, nothing after it |
+
+4. Set the job up like the platform job, with the name `gpnip-databricks` and the script
+   path `jenkins/databricks.Jenkinsfile`. **Build Now** runs `plan`.
+5. Run it with ACTION = `bind`, once. Then `deploy`.
+
+## Use
+
+| ACTION | What it does | Asks first |
+|---|---|---|
+| `plan` | Shows what would change. Changes nothing. | no |
+| `bind` | Once: the bundle takes over the pipeline and jobs that exist already. Their settings and data stay as they are until `deploy`. | no |
+| `deploy` | Uploads the code and updates the jobs and the pipeline. Starts nothing. | yes |
+
+- A plan that would create a second live pipeline or delete anything is refused.
+- The Kafka addresses and the bucket are looked up in AWS. Kafka must be public.
+- When the token has expired, make a new one and replace the credential.
+
+## If something goes wrong (the Terraform jobs)
 
 - **AccessDenied**: the role `gpnip-terraform-platform` lacks a permission. The
   message names it; it goes in `terraform/bootstrap/platform.tf`.

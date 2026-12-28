@@ -27,7 +27,7 @@ or stored.
 | Kafka: MSK cluster (Terraform, manual Jenkins job), producer and check, server commands | Done |
 | Airflow on Amazon MWAA (Terraform, manual Jenkins job), first workflow | Done, Databricks step to be added |
 | Databricks: Bronze, Silver and Gold, live pipeline, security, monitoring | Done |
-| Databricks as a bundle in this repository | Done, deployment through Jenkins to be added |
+| Databricks as a bundle in this repository, deployed by Jenkins | Done |
 
 ## Repository layout
 

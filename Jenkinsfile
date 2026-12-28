@@ -1,4 +1,5 @@
-// GPNIP pipeline: test, build the generator image, push it to ECR (main only).
+// GPNIP pipeline: test, build the generator image, push it to ECR and deploy changed
+// Databricks code (both main only).
 // The work is done by the scripts in ci/, so it can be read and tried by hand.
 pipeline {
     agent any
@@ -32,6 +33,23 @@ pipeline {
             when { branch 'main' }
             steps {
                 sh 'bash ci/image.sh push'
+            }
+        }
+
+        // Only when something in databricks/ changed. The job gpnip-databricks deploys by hand.
+        stage('Deploy to Databricks') {
+            when {
+                allOf {
+                    branch 'main'
+                    changeset 'databricks/**'
+                }
+            }
+            environment {
+                DATABRICKS_HOST  = credentials('gpnip-databricks-host')
+                DATABRICKS_TOKEN = credentials('gpnip-databricks-token')
+            }
+            steps {
+                sh 'bash ci/databricks.sh deploy'
             }
         }
     }
