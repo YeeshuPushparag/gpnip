@@ -18,19 +18,26 @@
       "name": "per_day",
       "displayName": "Payments per day",
       "queryLines": [
+        "WITH full_days AS (\n",
+        "  SELECT * FROM gpnip.gold.daily_summary\n",
+        "  WHERE date > (SELECT min(date) FROM gpnip.gold.daily_summary)\n",
+        "    AND date < (SELECT max(date) FROM gpnip.gold.daily_summary)\n",
+        ")\n",
         "SELECT date, 'Approved' AS result, approved AS payments\n",
-        "FROM gpnip.gold.daily_summary\n",
+        "FROM full_days\n",
         "UNION ALL\n",
         "SELECT date, 'Declined', payments - approved\n",
-        "FROM gpnip.gold.daily_summary"
+        "FROM full_days"
       ]
     },
     {
       "name": "money_per_day",
       "displayName": "Money per day",
       "queryLines": [
-        "SELECT date, settled_usd, net_usd\n",
-        "FROM gpnip.gold.daily_summary"
+        "SELECT date, settled_usd\n",
+        "FROM gpnip.gold.daily_summary\n",
+        "WHERE date > (SELECT min(date) FROM gpnip.gold.daily_summary)\n",
+        "  AND date < (SELECT max(date) FROM gpnip.gold.daily_summary)"
       ]
     },
     {
@@ -78,7 +85,7 @@
         "  country,\n",
         "  payments,\n",
         "  approval_percent,\n",
-        "  CAST(settled_usd AS DECIMAL(18,0))            AS settled_usd,\n",
+        "  round(settled_usd / 1000000, 2)               AS settled_million,\n",
         "  disputes\n",
         "FROM gpnip.gold.merchant_performance\n",
         "ORDER BY settled_usd DESC\n",
@@ -98,7 +105,7 @@
             "name": "title",
             "multilineTextboxSpec": {
               "lines": [
-                "# GPNIP payments"
+                "## GPNIP payments"
               ]
             }
           },
@@ -380,7 +387,9 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "Payments per day"
+                "title": "Payments per day",
+                "showDescription": true,
+                "description": "Without the first and the last day, which are not complete"
               }
             }
           },
@@ -443,7 +452,9 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "Settled money, by day of the payment"
+                "title": "Settled money, by day of the payment",
+                "showDescription": true,
+                "description": "Without the first and the last day, which are not complete"
               }
             }
           },
@@ -689,8 +700,8 @@
                       "expression": "`approval_percent`"
                     },
                     {
-                      "name": "settled_usd",
-                      "expression": "`settled_usd`"
+                      "name": "settled_million",
+                      "expression": "`settled_million`"
                     },
                     {
                       "name": "disputes",
@@ -727,8 +738,8 @@
                     "displayName": "Approved, %"
                   },
                   {
-                    "fieldName": "settled_usd",
-                    "displayName": "Settled, US dollars"
+                    "fieldName": "settled_million",
+                    "displayName": "Settled, million US dollars"
                   },
                   {
                     "fieldName": "disputes",

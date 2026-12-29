@@ -1,0 +1,856 @@
+{
+  "datasets": [
+    {
+      "name": "quality",
+      "displayName": "Quality of the model and the rules",
+      "queryLines": [
+        "WITH judged AS (\n",
+        "  SELECT\n",
+        "    l.is_fraud,\n",
+        "    l.fraud_scenario,\n",
+        "    r.decision,\n",
+        "    r.decision <> 'OK'        AS stopped_by_model,\n",
+        "    f.fraud_score IS NOT NULL AS flagged_by_rules\n",
+        "  FROM gpnip.gold.payment_risk       AS r\n",
+        "  JOIN gpnip.ml.fraud_labels         AS l ON r.transaction_id = l.transaction_id\n",
+        "  JOIN gpnip.gold.fact_payments      AS f ON r.transaction_id = f.transaction_id\n",
+        "  WHERE NOT r.used_in_training\n",
+        ")\n",
+        "\n",
+        "SELECT\n",
+        "  count_if(is_fraud AND stopped_by_model) / count_if(is_fraud) AS found_by_model,\n",
+        "  count_if(is_fraud AND flagged_by_rules) / count_if(is_fraud) AS found_by_rules,\n",
+        "  count_if(NOT is_fraud AND stopped_by_model)                  AS disturbed_by_model,\n",
+        "  count_if(NOT is_fraud AND flagged_by_rules)                  AS disturbed_by_rules\n",
+        "FROM judged"
+      ]
+    },
+    {
+      "name": "kinds",
+      "displayName": "Kinds of fraud",
+      "queryLines": [
+        "WITH judged AS (\n",
+        "  SELECT\n",
+        "    l.is_fraud,\n",
+        "    l.fraud_scenario,\n",
+        "    r.decision,\n",
+        "    r.decision <> 'OK'        AS stopped_by_model,\n",
+        "    f.fraud_score IS NOT NULL AS flagged_by_rules\n",
+        "  FROM gpnip.gold.payment_risk       AS r\n",
+        "  JOIN gpnip.ml.fraud_labels         AS l ON r.transaction_id = l.transaction_id\n",
+        "  JOIN gpnip.gold.fact_payments      AS f ON r.transaction_id = f.transaction_id\n",
+        "  WHERE NOT r.used_in_training\n",
+        ")\n",
+        "\n",
+        "SELECT\n",
+        "  initcap(replace(fraud_scenario, '_', ' ')) AS kind,\n",
+        "  stack(2,\n",
+        "    'Rules', count_if(flagged_by_rules) / count(*),\n",
+        "    'Model', count_if(stopped_by_model) / count(*)\n",
+        "  ) AS (found_by, found)\n",
+        "FROM judged\n",
+        "WHERE is_fraud\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "decisions",
+      "displayName": "Decisions",
+      "queryLines": [
+        "WITH judged AS (\n",
+        "  SELECT\n",
+        "    l.is_fraud,\n",
+        "    l.fraud_scenario,\n",
+        "    r.decision,\n",
+        "    r.decision <> 'OK'        AS stopped_by_model,\n",
+        "    f.fraud_score IS NOT NULL AS flagged_by_rules\n",
+        "  FROM gpnip.gold.payment_risk       AS r\n",
+        "  JOIN gpnip.ml.fraud_labels         AS l ON r.transaction_id = l.transaction_id\n",
+        "  JOIN gpnip.gold.fact_payments      AS f ON r.transaction_id = f.transaction_id\n",
+        "  WHERE NOT r.used_in_training\n",
+        ")\n",
+        "\n",
+        "SELECT\n",
+        "  decision,\n",
+        "  count(*)                                        AS payments,\n",
+        "  count_if(is_fraud)                              AS really_fraud,\n",
+        "  round(100 * count_if(is_fraud) / count(*), 1)   AS fraud_percent\n",
+        "FROM judged\n",
+        "GROUP BY ALL\n",
+        "ORDER BY fraud_percent DESC"
+      ]
+    },
+    {
+      "name": "per_day",
+      "displayName": "Stopped payments per day",
+      "queryLines": [
+        "SELECT payment_date, decision, count(*) AS payments\n",
+        "FROM gpnip.gold.payment_risk\n",
+        "WHERE decision <> 'OK'\n",
+        "  AND payment_date > (SELECT min(payment_date) FROM gpnip.gold.payment_risk)\n",
+        "  AND payment_date < (SELECT max(payment_date) FROM gpnip.gold.payment_risk)\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "by_hour",
+      "displayName": "Stopped payments by hour",
+      "queryLines": [
+        "SELECT lpad(hour(f.transaction_timestamp), 2, '0') AS hour, r.decision, count(*) AS payments\n",
+        "FROM gpnip.gold.payment_risk  AS r\n",
+        "JOIN gpnip.gold.fact_payments AS f ON r.transaction_id = f.transaction_id\n",
+        "WHERE r.decision <> 'OK'\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "by_category",
+      "displayName": "Stopped payments by shop category",
+      "queryLines": [
+        "SELECT\n",
+        "  initcap(replace(m.merchant_category, '_', ' ')) AS category,\n",
+        "  count_if(r.decision <> 'OK') / count(*)         AS stopped\n",
+        "FROM gpnip.gold.payment_risk  AS r\n",
+        "JOIN gpnip.gold.fact_payments AS f ON r.transaction_id = f.transaction_id\n",
+        "JOIN gpnip.gold.dim_merchant  AS m ON f.merchant_id = m.merchant_id\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "top_merchants",
+      "displayName": "Shops with the most blocked payments",
+      "queryLines": [
+        "SELECT\n",
+        "  m.merchant_name                                 AS merchant,\n",
+        "  initcap(replace(m.merchant_category, '_', ' ')) AS category,\n",
+        "  m.country,\n",
+        "  count(*)                                        AS payments,\n",
+        "  count_if(r.decision = 'BLOCK')                  AS blocked,\n",
+        "  count_if(r.decision = 'CHALLENGE')              AS challenged\n",
+        "FROM gpnip.gold.payment_risk  AS r\n",
+        "JOIN gpnip.gold.fact_payments AS f ON r.transaction_id = f.transaction_id\n",
+        "JOIN gpnip.gold.dim_merchant  AS m ON f.merchant_id = m.merchant_id\n",
+        "GROUP BY ALL\n",
+        "ORDER BY blocked DESC, merchant\n",
+        "LIMIT 10"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "fraud",
+      "displayName": "Fraud",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## GPNIP fraud"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "subtitle",
+            "multilineTextboxSpec": {
+              "lines": [
+                "The model decides BLOCK, CHALLENGE (ask for an OTP) or OK. Here it is compared with the old rules. The frauds are simulated."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "found_model",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "fields": [
+                    {
+                      "name": "sum(found_by_model)",
+                      "expression": "SUM(`found_by_model`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(found_by_model)",
+                  "displayName": "Frauds found by the model",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Frauds found by the model"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "found_rules",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "fields": [
+                    {
+                      "name": "sum(found_by_rules)",
+                      "expression": "SUM(`found_by_rules`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(found_by_rules)",
+                  "displayName": "Frauds found by the rules",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Frauds found by the rules"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "disturbed_model",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "fields": [
+                    {
+                      "name": "sum(disturbed_by_model)",
+                      "expression": "SUM(`disturbed_by_model`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(disturbed_by_model)",
+                  "displayName": "Honest payments disturbed by the model",
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Honest payments disturbed by the model"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "disturbed_rules",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "fields": [
+                    {
+                      "name": "sum(disturbed_by_rules)",
+                      "expression": "SUM(`disturbed_by_rules`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(disturbed_by_rules)",
+                  "displayName": "Honest payments disturbed by the rules",
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Honest payments disturbed by the rules"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kinds",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kinds",
+                  "fields": [
+                    {
+                      "name": "kind",
+                      "expression": "`kind`"
+                    },
+                    {
+                      "name": "sum(found)",
+                      "expression": "SUM(`found`)"
+                    },
+                    {
+                      "name": "found_by",
+                      "expression": "`found_by`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "kind",
+                  "displayName": "Kind of fraud",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(found)",
+                  "displayName": "Found",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "found_by",
+                  "displayName": "Found by",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Rules",
+                        "color": {
+                          "themeColorType": "visualizationColors",
+                          "position": 2
+                        }
+                      },
+                      {
+                        "value": "Model",
+                        "color": {
+                          "themeColorType": "visualizationColors",
+                          "position": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Frauds found, by kind",
+                "showDescription": true,
+                "description": "On the newest payments, which the model never learned from"
+              },
+              "mark": {
+                "layout": "group"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "decisions",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "decisions",
+                  "fields": [
+                    {
+                      "name": "decision",
+                      "expression": "`decision`"
+                    },
+                    {
+                      "name": "payments",
+                      "expression": "`payments`"
+                    },
+                    {
+                      "name": "really_fraud",
+                      "expression": "`really_fraud`"
+                    },
+                    {
+                      "name": "fraud_percent",
+                      "expression": "`fraud_percent`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "decision",
+                    "displayName": "Decision"
+                  },
+                  {
+                    "fieldName": "payments",
+                    "displayName": "Payments"
+                  },
+                  {
+                    "fieldName": "really_fraud",
+                    "displayName": "Really fraud"
+                  },
+                  {
+                    "fieldName": "fraud_percent",
+                    "displayName": "Fraud, %"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "How often is a decision right?",
+                "showDescription": true,
+                "description": "On the newest payments, which the model never learned from"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "per_day",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "per_day",
+                  "fields": [
+                    {
+                      "name": "payment_date",
+                      "expression": "`payment_date`"
+                    },
+                    {
+                      "name": "sum(payments)",
+                      "expression": "SUM(`payments`)"
+                    },
+                    {
+                      "name": "decision",
+                      "expression": "`decision`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "payment_date",
+                  "displayName": "Day",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(payments)",
+                  "displayName": "Payments",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "decision",
+                  "displayName": "Decision",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "BLOCK",
+                        "color": {
+                          "themeColorType": "visualizationColors",
+                          "position": 4
+                        }
+                      },
+                      {
+                        "value": "CHALLENGE",
+                        "color": {
+                          "themeColorType": "visualizationColors",
+                          "position": 2
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Payments stopped by the model, per day",
+                "showDescription": true,
+                "description": "Without the first and the last day, which are not complete"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "by_hour",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "by_hour",
+                  "fields": [
+                    {
+                      "name": "hour",
+                      "expression": "`hour`"
+                    },
+                    {
+                      "name": "sum(payments)",
+                      "expression": "SUM(`payments`)"
+                    },
+                    {
+                      "name": "decision",
+                      "expression": "`decision`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour",
+                  "displayName": "Hour",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(payments)",
+                  "displayName": "Payments",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "decision",
+                  "displayName": "Decision",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "BLOCK",
+                        "color": {
+                          "themeColorType": "visualizationColors",
+                          "position": 4
+                        }
+                      },
+                      {
+                        "value": "CHALLENGE",
+                        "color": {
+                          "themeColorType": "visualizationColors",
+                          "position": 2
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Payments stopped by the model, by hour of the day (UTC)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "by_category",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "by_category",
+                  "fields": [
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    },
+                    {
+                      "name": "sum(stopped)",
+                      "expression": "SUM(`stopped`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(stopped)",
+                  "displayName": "Stopped",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "category",
+                  "displayName": "Category",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Share of payments stopped, by shop category"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 17,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "top_merchants",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_merchants",
+                  "fields": [
+                    {
+                      "name": "merchant",
+                      "expression": "`merchant`"
+                    },
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    },
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "payments",
+                      "expression": "`payments`"
+                    },
+                    {
+                      "name": "blocked",
+                      "expression": "`blocked`"
+                    },
+                    {
+                      "name": "challenged",
+                      "expression": "`challenged`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "merchant",
+                    "displayName": "Shop"
+                  },
+                  {
+                    "fieldName": "category",
+                    "displayName": "Category"
+                  },
+                  {
+                    "fieldName": "country",
+                    "displayName": "Country"
+                  },
+                  {
+                    "fieldName": "payments",
+                    "displayName": "Payments"
+                  },
+                  {
+                    "fieldName": "blocked",
+                    "displayName": "Blocked"
+                  },
+                  {
+                    "fieldName": "challenged",
+                    "displayName": "Challenged"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "The 10 shops with the most blocked payments"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 23,
+            "width": 12,
+            "height": 7
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -7,3 +7,10 @@ resources:
       file_path: ../dashboards/payments.lvdash.json
       warehouse_id: ${var.warehouse_id}
       embed_credentials: false
+
+    # Compares with the true answers in gpnip.ml, so only people with rights there see everything.
+    gpnip_fraud:
+      display_name: GPNIP Fraud
+      file_path: ../dashboards/fraud.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      embed_credentials: false

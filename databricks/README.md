@@ -52,8 +52,12 @@ back to an older version, move the alias. The daily job then scores all payments
 
 ## Dashboards
 
-`GPNIP Payments` reads only Gold tables. A deployment publishes it. To change it, change the
-file `dashboards/payments.lvdash.json`. A dashboard that was changed in the workspace stops
+| Dashboard | Shows |
+|---|---|
+| `GPNIP Payments` | the business results, only from Gold |
+| `GPNIP Fraud` | the model against the rules; needs rights on `gpnip.ml` too |
+
+A deployment publishes them. To change one, change its file in `dashboards/`. A dashboard that was changed in the workspace stops
 the next deployment, so that nobody's work is overwritten without a word.
 
 ## Tests

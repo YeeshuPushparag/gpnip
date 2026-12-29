@@ -86,6 +86,17 @@ def test_no_two_charts_overlap_and_no_row_has_a_gap(name):
     assert set(taken) == {(x, y) for x in range(12) for y in range(height)}
 
 
-def test_the_payments_dashboard_reads_only_gold():
-    text = json.dumps(load("gpnip_payments"))
-    assert set(re.findall(r"gpnip\.(\w+)\.", text)) == {"gold"}
+@pytest.mark.parametrize("name, schemas", [
+    ("gpnip_payments", {"gold"}),
+    ("gpnip_fraud", {"gold", "ml"}),
+])
+def test_a_dashboard_reads_only_the_allowed_schemas(name, schemas):
+    assert set(re.findall(r"gpnip\.(\w+)\.", json.dumps(load(name)))) == schemas
+
+
+def test_the_model_is_judged_only_on_payments_it_never_learned_from():
+    for dataset in load("gpnip_fraud")["datasets"]:
+        query = "".join(dataset["queryLines"])
+
+        if "fraud_labels" in query:
+            assert "WHERE NOT r.used_in_training" in query, dataset["name"]
