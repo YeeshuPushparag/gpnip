@@ -16,6 +16,7 @@ from producers import publish as publish_module
 from producers.batch import events_in_time_order, fetch_batch
 from producers.check import check
 from producers.connection import find_brokers, iam_settings
+from producers.damage import TOPIC, damage
 from producers.publish import DELIVERY, FLUSH_SECONDS, publish
 from simulation.driver.domains import EVENT_DOMAINS, topic_of
 from simulation.run import main as generate
@@ -195,6 +196,30 @@ def test_the_rate_limits_the_speed(batch, kafka, monkeypatch):
 
     # the last event is due after (total - 1) / rate seconds; login polls for 1
     assert clock[0] - clock_before == pytest.approx((batch.total - 1) / 100 + 1, abs=0.1)
+
+
+def test_damaged_events_are_settlements_and_the_rest_arrives_unchanged(batch, dataset, kafka):
+    publish(batch, kafka, rate=0, broken=8)
+    messages = read_all(kafka)
+    original = {domain: Counter(lines(dataset, f"historical/{domain}", 1)) for domain in EVENT_DOMAINS}
+
+    assert len(messages) == batch.total
+    for domain in EVENT_DOMAINS:
+        found = [m for m in messages if m.topic() == topic_of(domain)]
+        other = Counter(m.value() for m in found) - original[domain]
+        wrong_key = [m for m in found if m.key().startswith(b"wrong-")]
+        assert (other.total(), len(wrong_key)) == ((6, 2) if topic_of(domain) == TOPIC else (0, 0)), domain
+
+
+def test_the_same_batch_gets_the_same_damage(batch):
+    first, second = (list(damage(events_in_time_order(batch), batch, 5)) for _ in range(2))
+    assert first == second != list(events_in_time_order(batch))
+    assert list(damage(events_in_time_order(batch), batch, 0)) == list(events_in_time_order(batch))
+
+
+def test_more_damage_than_settlements_is_refused(batch):
+    with pytest.raises(ValueError, match="settlements to damage"):
+        list(damage(events_in_time_order(batch), batch, 100_000))
 
 
 def test_a_missing_topic_stops_before_anything_is_sent(batch):

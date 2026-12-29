@@ -49,6 +49,26 @@ from lakehouse.topics import DOMAINS, bronze_table
 # MAGIC   _ingested_at TIMESTAMP
 # MAGIC )
 # MAGIC COMMENT 'Broken events with the original text and the reason';
+# MAGIC
+# MAGIC CREATE TABLE IF NOT EXISTS gpnip.silver.events_replayed (
+# MAGIC   value_hash  STRING NOT NULL COMMENT 'Which broken event: sha2 of its key and text',
+# MAGIC   how         STRING NOT NULL COMMENT 'repaired, or published again from its source',
+# MAGIC   replayed_at TIMESTAMP NOT NULL
+# MAGIC )
+# MAGIC COMMENT 'Broken events that are settled (notebook 08_replay)';
+# MAGIC
+# MAGIC CREATE OR REPLACE VIEW gpnip.monitoring.broken_events
+# MAGIC COMMENT 'Every broken event, and whether it still waits for a repair'
+# MAGIC AS
+# MAGIC WITH broken AS (
+# MAGIC   SELECT *, sha2(concat_ws('|', key, value), 256) AS value_hash FROM gpnip.silver.events_quarantine
+# MAGIC ),
+# MAGIC settled AS (
+# MAGIC   SELECT value_hash, max(how) AS how FROM gpnip.silver.events_replayed GROUP BY value_hash
+# MAGIC )
+# MAGIC SELECT b.*, coalesce(s.how, 'waiting') AS status
+# MAGIC FROM broken AS b
+# MAGIC LEFT JOIN settled AS s ON b.value_hash = s.value_hash;
 
 # COMMAND ----------
 

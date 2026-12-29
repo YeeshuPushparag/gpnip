@@ -3,6 +3,7 @@
     python -m producers.publish --bucket gpnip-data-<account id> --batch 3
     python -m producers.publish --bucket ... --batch 3 --rate 500
     python -m producers.publish --bucket ... --batch 3 --dry-run
+    python -m producers.publish --bucket ... --batch 3 --damage 8    test: break 8 events
 
 Events are sent oldest first, each to the topic of its domain, keyed by
 transaction_id. The command succeeds only if Kafka confirmed every event.
@@ -18,6 +19,7 @@ from confluent_kafka import Producer
 
 from producers.batch import Batch, events_in_time_order, fetch_batch
 from producers.connection import require_topics
+from producers.damage import damage
 from producers.options import ERRORS, build_parser, fail, kafka_settings, s3_client
 
 DELIVERY = {
@@ -34,10 +36,11 @@ FLUSH_SECONDS = 150  # longer than delivery.timeout.ms, so every event gets an a
 PROGRESS_SECONDS = 10
 
 
-def publish(batch: Batch, settings: dict, rate: float = 0, say=print) -> Counter:
+def publish(batch: Batch, settings: dict, rate: float = 0, say=print, broken: int = 0) -> Counter:
     """Send the batch and wait for every confirmation. Returns events per topic.
 
     rate: events per second; 0 sends as fast as Kafka accepts them.
+    broken: how many settlement events to damage on purpose (producers.damage).
     """
     producer = Producer({**settings, **DELIVERY})
     require_topics(producer, batch.counts)
@@ -53,7 +56,7 @@ def publish(batch: Batch, settings: dict, rate: float = 0, say=print) -> Counter
     started = last_report = time.monotonic()
     sent = 0
 
-    for event in events_in_time_order(batch):
+    for event in damage(events_in_time_order(batch), batch, broken):
         if failures:
             break
 
@@ -118,6 +121,8 @@ def main(argv=None) -> int:
                         help="events per second (default 50; 0 = as fast as possible)")
     parser.add_argument("--dry-run", action="store_true",
                         help="read the batch and show the counts; do not connect to Kafka")
+    parser.add_argument("--damage", type=int, choices=range(0, 1001), default=0, metavar="N",
+                        help="test only: damage N settlement events (default 0)")
     args = parser.parse_args(argv)
 
     try:
@@ -133,12 +138,16 @@ def main(argv=None) -> int:
             speed = f"{args.rate:g} events a second" if args.rate else "full speed"
             print(f"Publishing batch {args.batch}: {batch.total} events at {speed}", flush=True)
             started = time.monotonic()
-            confirmed = publish(batch, settings, args.rate, lambda text: print(text, flush=True))
+            confirmed = publish(
+                batch, settings, args.rate, lambda text: print(text, flush=True), args.damage)
     except ERRORS as error:
         return fail(error)
 
     print(f"Kafka confirmed every event in {time.monotonic() - started:.0f} s:")
     show(confirmed)
+
+    if args.damage:
+        print(f"{args.damage} of the settlement events were damaged on purpose.")
 
     return 0
 

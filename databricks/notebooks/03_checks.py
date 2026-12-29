@@ -1,16 +1,30 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # Checks
-# MAGIC Every check counts what is wrong. An ERROR stops the job; a WARN is only stored.
+# MAGIC Every check counts what is wrong. An ERROR stops the job; a WARN is only stored, and an alert reports it.
+# MAGIC The service levels (SLA) are WARN checks too.
 
 # COMMAND ----------
 
+import os
+import sys
+
 from pyspark.sql import functions as F
+
+# The shared functions are in databricks/src.
+sys.path.append(os.path.abspath("../src"))
+from lakehouse.sla import judge
+
+# COMMAND ----------
+
+# When this run of the job started. By hand there is no start, so two service levels are not measured.
+dbutils.widgets.text("job_start", "")
+START = dbutils.widgets.get("job_start").strip()
 
 # COMMAND ----------
 
 BRONZE = " UNION ALL ".join(
-    f"SELECT value FROM gpnip.bronze.{t}_raw"
+    f"SELECT struct(key, value) AS message FROM gpnip.bronze.{t}_raw"
     for t in ["authorizations", "clearing", "settlements", "refunds", "disputes", "fraud_signals"]
 )
 
@@ -20,9 +34,9 @@ CHECKS = [
     ("ERROR", "every event is in Silver once",
      "SELECT count(*) - count(DISTINCT event_id) FROM gpnip.silver.events"),
     ("ERROR", "no event was lost between Bronze and Silver",
-     f"""SELECT abs((SELECT count(DISTINCT value) FROM ({BRONZE}))
+     f"""SELECT abs((SELECT count(DISTINCT message) FROM ({BRONZE}))
                   - (SELECT count(*) FROM gpnip.silver.events)
-                  - (SELECT count(DISTINCT value) FROM gpnip.silver.events_quarantine))"""),
+                  - (SELECT count(DISTINCT struct(key, value)) FROM gpnip.silver.events_quarantine))"""),
     ("ERROR", "every purchase is one payment",
      """SELECT abs((SELECT count(*) FROM gpnip.silver.transactions)
                  - (SELECT count(*) FROM gpnip.silver.payments))"""),
@@ -46,15 +60,49 @@ CHECKS = [
      """SELECT (SELECT count(*) FROM gpnip.silver.transactions AS t
                 LEFT ANTI JOIN gpnip.gold.payment_risk AS r ON t.transaction_id = r.transaction_id)
              + (SELECT count(*) - count(DISTINCT transaction_id) FROM gpnip.gold.payment_risk)"""),
-    ("WARN", "no broken events in quarantine",
-     "SELECT count(*) FROM gpnip.silver.events_quarantine"),
+    ("WARN", "no broken event waits for a repair",
+     "SELECT count(*) FROM gpnip.monitoring.broken_events WHERE status = 'waiting'"),
     ("WARN", "every payment has events",
      "SELECT count(*) FROM gpnip.silver.payments WHERE payment_status = 'NO_EVENTS'"),
 ]
 
 # COMMAND ----------
 
+def number(query, **values):
+    return spark.sql(query, args=values).first()[0]
+
+
+service_levels = judge({
+    "results are ready after the start of the daily job": number("""
+        SELECT (unix_timestamp() - unix_timestamp(CAST(:start AS TIMESTAMP))) / 60
+    """, start=START) if START else None,
+    "a new event is in Silver after it was published": number("""
+        SELECT max(unix_timestamp(_ingested_at) - unix_timestamp(published_at)) / 3600
+        FROM gpnip.silver.events
+        WHERE _ingested_at >= CAST(:start AS TIMESTAMP)
+    """, start=START) if START else None,
+    "a live event reaches Databricks": number("""
+        SELECT max(average_delay_seconds)
+        FROM gpnip.realtime.payments_per_minute
+        WHERE minute > (SELECT max(minute) FROM gpnip.realtime.payments_per_minute) - INTERVAL 2 HOURS
+    """),
+    "broken events that wait for a repair": number("""
+        SELECT 100 * (SELECT count(*) FROM gpnip.monitoring.broken_events WHERE status = 'waiting')
+             / nullif((SELECT count(*) FROM gpnip.silver.events), 0)
+    """),
+})
+
+(
+    spark.createDataFrame(
+        service_levels, "name string, measured double, target double, unit string, met boolean")
+    .withColumn("measured_at", F.current_timestamp())
+    .write.mode("append").saveAsTable("gpnip.monitoring.sla_results")
+)
+
+# COMMAND ----------
+
 results = [(level, name, int(spark.sql(query).first()[0])) for level, name, query in CHECKS]
+results += [("WARN", f"SLA: {name}", int(not met)) for name, _, _, _, met in service_levels]
 
 for level, name, wrong in results:
     print(f"{'ok' if wrong == 0 else level:6} {wrong:6}  {name}")

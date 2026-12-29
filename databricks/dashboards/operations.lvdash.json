@@ -27,6 +27,36 @@
       ]
     },
     {
+      "name": "service_levels",
+      "displayName": "Service levels",
+      "queryLines": [
+        "SELECT\n",
+        "  CASE WHEN met THEN 'met' ELSE 'MISSED' END AS result,\n",
+        "  name,\n",
+        "  round(measured, 3)                         AS measured,\n",
+        "  target,\n",
+        "  unit\n",
+        "FROM gpnip.monitoring.sla_results\n",
+        "WHERE measured_at = (SELECT max(measured_at) FROM gpnip.monitoring.sla_results)\n",
+        "ORDER BY met, name"
+      ]
+    },
+    {
+      "name": "broken",
+      "displayName": "Broken events",
+      "queryLines": [
+        "SELECT\n",
+        "  problem,\n",
+        "  count(*)                              AS broken,\n",
+        "  count_if(status = 'repaired')         AS repaired,\n",
+        "  count_if(status = 'published again')  AS published_again,\n",
+        "  count_if(status = 'waiting')          AS waiting\n",
+        "FROM gpnip.monitoring.broken_events\n",
+        "GROUP BY problem\n",
+        "ORDER BY problem"
+      ]
+    },
+    {
       "name": "failures",
       "displayName": "Failed runs",
       "queryLines": [
@@ -445,6 +475,154 @@
         },
         {
           "widget": {
+            "name": "service_levels",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "service_levels",
+                  "fields": [
+                    {
+                      "name": "result",
+                      "expression": "`result`"
+                    },
+                    {
+                      "name": "name",
+                      "expression": "`name`"
+                    },
+                    {
+                      "name": "measured",
+                      "expression": "`measured`"
+                    },
+                    {
+                      "name": "target",
+                      "expression": "`target`"
+                    },
+                    {
+                      "name": "unit",
+                      "expression": "`unit`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "result",
+                    "displayName": "Result"
+                  },
+                  {
+                    "fieldName": "name",
+                    "displayName": "What is promised"
+                  },
+                  {
+                    "fieldName": "measured",
+                    "displayName": "Measured"
+                  },
+                  {
+                    "fieldName": "target",
+                    "displayName": "At most"
+                  },
+                  {
+                    "fieldName": "unit",
+                    "displayName": "Unit"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Service levels (SLA) of the latest daily run"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "broken",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "broken",
+                  "fields": [
+                    {
+                      "name": "problem",
+                      "expression": "`problem`"
+                    },
+                    {
+                      "name": "broken",
+                      "expression": "`broken`"
+                    },
+                    {
+                      "name": "repaired",
+                      "expression": "`repaired`"
+                    },
+                    {
+                      "name": "published_again",
+                      "expression": "`published_again`"
+                    },
+                    {
+                      "name": "waiting",
+                      "expression": "`waiting`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "problem",
+                    "displayName": "Problem"
+                  },
+                  {
+                    "fieldName": "broken",
+                    "displayName": "Broken"
+                  },
+                  {
+                    "fieldName": "repaired",
+                    "displayName": "Repaired"
+                  },
+                  {
+                    "fieldName": "published_again",
+                    "displayName": "Published again"
+                  },
+                  {
+                    "fieldName": "waiting",
+                    "displayName": "Waiting"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Broken events: found, repaired, still waiting"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
             "name": "checks",
             "queries": [
               {
@@ -504,7 +682,7 @@
           },
           "position": {
             "x": 0,
-            "y": 5,
+            "y": 11,
             "width": 6,
             "height": 8
           }
@@ -584,7 +762,7 @@
           },
           "position": {
             "x": 6,
-            "y": 5,
+            "y": 11,
             "width": 6,
             "height": 8
           }
@@ -672,7 +850,7 @@
           },
           "position": {
             "x": 0,
-            "y": 13,
+            "y": 19,
             "width": 6,
             "height": 6
           }
@@ -733,7 +911,7 @@
           },
           "position": {
             "x": 6,
-            "y": 13,
+            "y": 19,
             "width": 6,
             "height": 6
           }
@@ -791,7 +969,7 @@
           },
           "position": {
             "x": 0,
-            "y": 19,
+            "y": 25,
             "width": 6,
             "height": 6
           }
@@ -863,7 +1041,7 @@
           },
           "position": {
             "x": 6,
-            "y": 19,
+            "y": 25,
             "width": 6,
             "height": 6
           }

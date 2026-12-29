@@ -62,6 +62,31 @@ def events_opened():
     )
 
 
+# The dead-letter table: what the rules above drop is kept here with the reason.
+@dp.table(
+    name="gpnip.realtime.events_broken",
+    comment="Live events that break a rule, with the original text and the reason",
+)
+def events_broken():
+    opened = spark.readStream.table("gpnip.realtime.events_raw").withColumn("event", F.expr("try_parse_json(value)"))
+
+    return (
+        opened
+        .withColumn("problem", F.expr("""
+            CASE
+              WHEN event IS NULL                                                       THEN 'not valid JSON'
+              WHEN try_variant_get(event, '$.event_id', 'string') IS NULL              THEN 'no event_id'
+              WHEN try_variant_get(event, '$.transaction_id', 'string') IS NULL        THEN 'no transaction_id'
+              WHEN try_variant_get(event, '$.event_type', 'string') IS NULL            THEN 'no event_type'
+              WHEN try_variant_get(event, '$.event_timestamp', 'timestamp') IS NULL    THEN 'bad event_timestamp'
+              WHEN try_variant_get(event, '$.payload', 'variant') IS NULL              THEN 'no payload'
+            END
+        """))
+        .where("problem IS NOT NULL")
+        .select("problem", "key", "value", "topic", "partition", "offset", "published_at", "_ingested_at")
+    )
+
+
 @dp.table(
     name="gpnip.realtime.events",
     comment="Good live events, each one once",

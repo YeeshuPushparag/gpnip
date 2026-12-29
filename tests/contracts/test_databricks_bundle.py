@@ -14,6 +14,7 @@ FILES = sorted(p for p in BUNDLE.rglob("*") if p.is_file() and p.suffix in {".py
 
 sys.path.insert(0, str(BUNDLE / "src"))
 from lakehouse.batches import batch_files  # noqa: E402
+from lakehouse.sla import TARGETS, judge  # noqa: E402
 from lakehouse.topics import DOMAINS, bronze_table, cluster_id  # noqa: E402
 
 
@@ -70,7 +71,7 @@ def test_the_daily_job_runs_in_the_right_order():
     }
 
 
-@pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill", "gpnip_train_fraud_model"])
+@pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill", "gpnip_replay", "gpnip_train_fraud_model"])
 def test_two_runs_never_share_a_checkpoint(job):
     assert JOBS[job]["max_concurrent_runs"] == 1
 
@@ -96,16 +97,42 @@ def test_the_monthly_training_is_deployed_switched_off():
     assert (schedule["quartz_cron_expression"], schedule["pause_status"]) == ("0 0 3 1 * ?", "PAUSED")
 
 
+def test_a_replay_ends_with_the_daily_job():
+    replay, lakehouse = JOBS["gpnip_replay"]["tasks"]
+    assert replay["notebook_task"]["notebook_path"].endswith("08_replay.py")
+    assert lakehouse["run_job_task"]["job_id"] == "${resources.jobs.gpnip_lakehouse.id}"
+    assert after(lakehouse) == {"replay"}
+
+
+def test_a_slow_daily_job_is_reported_at_the_promised_time():
+    job = JOBS["gpnip_lakehouse"]
+    (rule,) = job["health"]["rules"]
+    minutes, unit = TARGETS["results are ready after the start of the daily job"]
+
+    assert (rule["metric"], rule["value"], unit) == ("RUN_DURATION_SECONDS", minutes * 60, "minutes")
+    assert job["email_notifications"]["on_duration_warning_threshold_exceeded"]
+
+
+def test_a_missed_service_level_is_counted_and_a_missing_measurement_is_not():
+    measured = dict.fromkeys(TARGETS) | {"a live event reaches Databricks": 10.5}
+    missed = [name for name, _, _, _, met in judge(measured) if not met]
+
+    assert missed == ["a live event reaches Databricks"]
+    assert all(met for *_, met in judge({name: target for name, (target, _) in TARGETS.items()}))
+
+    with pytest.raises(ValueError):
+        judge({"something else": 1})
+
+
 def test_the_live_stream_is_deployed_switched_off():
     assert JOBS["gpnip_live_stream"]["continuous"]["pause_status"] == "PAUSED"
 
 
 @pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill", "gpnip_train_fraud_model"])
 def test_a_job_sends_every_parameter_its_notebooks_read(job):
-    sent = {p["name"] for p in JOBS[job]["parameters"]}
-
     for task in JOBS[job]["tasks"]:
         if "notebook_task" in task:
+            sent = {p["name"] for p in JOBS[job]["parameters"]} | set(task["notebook_task"].get("base_parameters", {}))
             text = read(BUNDLE / "resources" / task["notebook_task"]["notebook_path"])
             assert set(re.findall(r'widgets\.get\("(\w+)"\)', text)) <= sent, task["task_key"]
 
@@ -136,7 +163,7 @@ def test_every_table_of_the_pipeline_has_its_full_name():
     text = read(BUNDLE / "pipeline" / "live.py")
     tables = re.findall(r'(?:dp\.table|dp\.materialized_view|create_streaming_table)\(\s*name="([^"]+)"', text)
     assert sorted(tables) == [
-        "gpnip.realtime.events", "gpnip.realtime.events_raw",
+        "gpnip.realtime.events", "gpnip.realtime.events_broken", "gpnip.realtime.events_raw",
         "gpnip.realtime.payments_per_minute", "gpnip.silver.customer_history",
     ]
 

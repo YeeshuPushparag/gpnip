@@ -4,8 +4,16 @@ resources:
     gpnip_lakehouse:
       name: gpnip_lakehouse
       max_concurrent_runs: 1
+      # An email while a run is still going, if it takes longer than promised (src/lakehouse/sla.py).
+      health:
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 900
       email_notifications:
         on_failure:
+          - ${workspace.current_user.userName}
+        on_duration_warning_threshold_exceeded:
           - ${workspace.current_user.userName}
       parameters:
         - name: data_bucket
@@ -72,6 +80,8 @@ resources:
             - task_key: fraud_scores
           notebook_task:
             notebook_path: ../notebooks/03_checks.py
+            base_parameters:
+              job_start: "{{job.start_time.iso_datetime}}"
 
     # Events of old batches from S3, without Kafka; then the whole daily job.
     gpnip_backfill:
@@ -93,6 +103,23 @@ resources:
         - task_key: lakehouse
           depends_on:
             - task_key: backfill
+          run_job_task:
+            job_id: ${resources.jobs.gpnip_lakehouse.id}
+
+    # Repairs broken events and sends them through the whole daily job again.
+    gpnip_replay:
+      name: gpnip_replay
+      max_concurrent_runs: 1
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      tasks:
+        - task_key: replay
+          notebook_task:
+            notebook_path: ../notebooks/08_replay.py
+        - task_key: lakehouse
+          depends_on:
+            - task_key: replay
           run_job_task:
             job_id: ${resources.jobs.gpnip_lakehouse.id}
 
