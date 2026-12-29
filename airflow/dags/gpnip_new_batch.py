@@ -3,13 +3,14 @@
 start server -> generate and upload -> check S3 -> publish -> check Kafka -> run Databricks
                                                                         -> stop server
 
-Started by hand (Trigger). Needs the Kafka cluster with its public address (Jenkins job
+Runs every night at 02:00 Indian time while Airflow exists, and by hand (Trigger) at any
+other time. Needs the Kafka cluster with its public address (Jenkins job
 gpnip-platform, ACTION = public), because Databricks reads the events from it.
 """
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import boto3
-from airflow.sdk import Param, dag, get_current_context, task
+from airflow.sdk import CronTriggerTimetable, Param, dag, get_current_context, task
 
 import gpnip_aws
 import gpnip_databricks
@@ -24,8 +25,9 @@ def params() -> dict:
 
 
 @dag(
-    schedule=None,
-    start_date=datetime(2026, 12, 24),
+    # Without a start date: with one, a new Airflow would at once run the night it missed.
+    schedule=CronTriggerTimetable("0 2 * * *", timezone="Asia/Kolkata"),
+    # Nights without Airflow are not made up for: every run makes new payments.
     catchup=False,
     max_active_runs=1,
     # No retries: a batch that was half written must be looked at, not repeated.
@@ -33,7 +35,7 @@ def params() -> dict:
     params={
         "transactions": Param(2000, type="integer", minimum=1, maximum=100000),
         "rate": Param(200, type="integer", minimum=0, description="events per second, 0 = full speed"),
-        "stop_server": Param(False, type="boolean", description="stop the generator server at the end"),
+        "stop_server": Param(True, type="boolean", description="stop the generator server at the end"),
     },
     tags=["gpnip"],
 )

@@ -241,6 +241,14 @@ def test_a_batch_is_complete_only_with_all_its_files(s3):
     assert gpnip_aws.check_batch_in_s3(s3, "data", 3) == 2
 
 
+def test_a_nightly_run_switches_the_server_off_and_makes_up_for_no_missed_night():
+    text = (DAGS / "gpnip_new_batch.py").read_text(encoding="utf-8")
+
+    assert 'CronTriggerTimetable("0 2 * * *", timezone="Asia/Kolkata")' in text
+    assert "catchup=False" in text and "start_date=" not in text
+    assert '"stop_server": Param(True' in text
+
+
 # ---- the last step: the Databricks job ----
 
 class Databricks:
@@ -455,6 +463,7 @@ def test_the_workflow_loads_in_airflow():
 
     dag = gpnip_new_batch.gpnip_new_batch()
     order = ["generate", "check_s3", "publish", "check_kafka", "stop_server"]
+    assert dag.start_date is None and dag.catchup is False
     assert set(dag.task_ids) == {"start_server", "choose_batch", "run_databricks", *order}
     assert dag.get_task("check_kafka").downstream_task_ids == {"stop_server", "run_databricks"}
 

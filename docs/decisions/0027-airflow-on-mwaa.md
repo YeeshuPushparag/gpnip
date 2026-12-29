@@ -29,7 +29,8 @@ our own would need Docker Compose, a database, a load balancer rule and a certif
 
 ## Consequences
 
-- Scheduled runs happen only while the environment exists. The workflow is started by hand.
+- Scheduled runs happen only while the environment exists. The workflow runs every night at
+  02:00 Indian time and can be started by hand. A missed night is not made up for.
 - Commands on the generator run as root through Systems Manager. The permission is limited
   to the server named `gpnip-generator`.
 - The Airflow page is on the internet, behind an AWS login.

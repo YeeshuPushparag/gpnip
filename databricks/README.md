@@ -53,8 +53,8 @@ pipeline keeps its own in `realtime.events_broken`. To try it out:
 1. `sudo gpnip-publish --batch N --damage 8` on the generator server breaks 8 settlements.
 2. `gpnip_lakehouse`: the check "no broken event waits for a repair" warns.
 3. `gpnip_replay` repairs what it can and runs the daily job again.
-4. `sudo gpnip-publish --batch N` sends the batch once more for the rest, and `gpnip_replay`
-   settles it.
+4. `sudo gpnip-publish --batch N` sends the batch once more for the rest. `gpnip_lakehouse`
+   loads the good events, and `gpnip_replay` then settles the broken ones.
 
 The view `monitoring.broken_events` shows the state of every broken event.
 
