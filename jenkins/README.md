@@ -47,6 +47,9 @@ The actions are `plan`, `apply` and `destroy`.
   only uploads the changed files, which takes a minute.
 - **Run `destroy` at the end of the day**: MWAA cannot be stopped, and it costs far more
   than Kafka. The run history is lost; workflows, settings and data are not.
+- `apply` also gives Airflow its login for Databricks, from the credentials
+  `gpnip-databricks-host` and `gpnip-databricks-token`. With a new token, run `apply` again.
+  `destroy` deletes the login.
 - To open Airflow: AWS console, Managed Apache Airflow, `gpnip-airflow`, Open Airflow UI.
 - Logs: CloudWatch, log groups `airflow-gpnip-airflow-*`. They stay after a destroy.
 

@@ -60,6 +60,29 @@ pipeline {
                 sh 'bash ci/platform.sh run'
             }
         }
+
+        // Also when nothing else changed, so an apply is the way to hand over a new token.
+        stage('Databricks login') {
+            when {
+                expression { params.ACTION == 'apply' }
+            }
+            environment {
+                DATABRICKS_HOST  = credentials('gpnip-databricks-host')
+                DATABRICKS_TOKEN = credentials('gpnip-databricks-token')
+            }
+            steps {
+                sh 'bash ci/airflow-login.sh store'
+            }
+        }
+
+        stage('Remove login') {
+            when {
+                expression { params.ACTION == 'destroy' }
+            }
+            steps {
+                sh 'bash ci/airflow-login.sh remove'
+            }
+        }
     }
 
     post {

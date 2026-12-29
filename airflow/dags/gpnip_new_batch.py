@@ -1,9 +1,10 @@
-"""Generate a new batch of payments and bring it to Kafka.
+"""Generate a new batch of payments and bring it through Kafka into Databricks.
 
-start server -> generate and upload -> check S3 -> publish -> check Kafka -> stop server
+start server -> generate and upload -> check S3 -> publish -> check Kafka -> run Databricks
+                                                                        -> stop server
 
-Started by hand (Trigger). Needs the Kafka cluster (Jenkins job gpnip-platform). The
-Databricks job is added as the last step once it exists.
+Started by hand (Trigger). Needs the Kafka cluster with its public address (Jenkins job
+gpnip-platform, ACTION = public), because Databricks reads the events from it.
 """
 from datetime import datetime, timedelta
 
@@ -11,6 +12,7 @@ import boto3
 from airflow.sdk import Param, dag, get_current_context, task
 
 import gpnip_aws
+import gpnip_databricks
 
 
 def bucket() -> str:
@@ -66,6 +68,14 @@ def gpnip_new_batch():
             boto3.client("ssm"), instance, f"gpnip-check --batch {batch}")
 
     @task
+    def run_databricks() -> str:
+        context = get_current_context()
+        return gpnip_databricks.run_job(
+            gpnip_databricks.connect(boto3.client("ssm")), "gpnip_lakehouse",
+            # A step that is cleared and run again is a new try, so it gets a new run.
+            attempt=f"{context['run_id']}/{context['ti'].try_number}")
+
+    @task
     def stop_server(instance: str) -> None:
         if params()["stop_server"]:
             boto3.client("ec2").stop_instances(InstanceIds=[instance])
@@ -75,6 +85,7 @@ def gpnip_new_batch():
     done = check_kafka(server, batch)
 
     generate(server, batch) >> check_s3(batch) >> publish(server, batch) >> done
+    done >> run_databricks()
     # A teardown runs even if a step failed, and does not hide that failure.
     done >> stop_server(server).as_teardown(setups=server)
 

@@ -337,6 +337,13 @@ data "aws_iam_policy_document" "platform_permissions" {
     ]
   }
 
+  # Hands Airflow its login for Databricks. Can write and delete it, not read it.
+  statement {
+    sid       = "AirflowLogin"
+    actions   = ["ssm:PutParameter", "ssm:DeleteParameter"]
+    resources = ["arn:aws:ssm:${var.region}:${local.account_id}:parameter/gpnip/airflow/*"]
+  }
+
   # Hands Airflow the one role it runs with; cannot create or change roles.
   statement {
     sid       = "AirflowRole"

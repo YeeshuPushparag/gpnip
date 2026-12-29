@@ -25,7 +25,7 @@ or stored.
 | Simulation driver (end-to-end run, JSONL dataset, reusable world) | Done |
 | AWS foundation (Terraform), Jenkins CI, S3 delivery | Done |
 | Kafka: MSK cluster (Terraform, manual Jenkins job), producer and check, server commands | Done |
-| Airflow on Amazon MWAA (Terraform, manual Jenkins job), first workflow | Done, Databricks step to be added |
+| Airflow on Amazon MWAA (Terraform, manual Jenkins job), one workflow from the generator to Gold | Done |
 | Databricks: Bronze, Silver and Gold, live pipeline, security, monitoring | Done |
 | Databricks as a bundle in this repository, deployed by Jenkins | Done |
 

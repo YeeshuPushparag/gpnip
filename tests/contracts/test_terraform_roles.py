@@ -95,7 +95,7 @@ def test_jenkins_may_switch_to_the_platform_role_and_no_other():
 def test_the_platform_role_touches_only_its_own_services():
     services = {a.split(":")[0] for a in allowed(PLATFORM)}
 
-    assert services == {"s3", "kafka", "kafka-cluster", "airflow", "iam", "kms", "ec2"}
+    assert services == {"s3", "kafka", "kafka-cluster", "airflow", "iam", "kms", "ec2", "ssm"}
 
 
 def test_the_platform_role_never_reads_or_writes_messages():

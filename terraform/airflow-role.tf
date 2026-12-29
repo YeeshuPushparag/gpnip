@@ -134,6 +134,14 @@ data "aws_iam_policy_document" "airflow" {
     resources = ["*"]
   }
 
+  # The login for Databricks, written by the Jenkins job. It is encrypted with AWS' own key
+  # for Parameter Store, which needs no permission of its own.
+  statement {
+    sid       = "ReadDatabricksLogin"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/gpnip/airflow/databricks"]
+  }
+
   # Check that a batch arrived in the data bucket. Reading only.
   statement {
     sid       = "ReadData"
