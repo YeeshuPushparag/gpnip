@@ -5,9 +5,9 @@ Everything that runs in Databricks, as a bundle (Declarative Automation Bundles)
 | Path | Content |
 |---|---|
 | `databricks.yml` | the bundle, its variables and its target |
-| `resources/jobs.yml` | the daily job, the backfill and the job that keeps the live pipeline on |
+| `resources/jobs.yml` | the daily job, the backfill, the training of the fraud model and the job that keeps the live pipeline on |
 | `resources/pipeline.yml` | the live pipeline |
-| `notebooks/` | set-up, Bronze, Silver, Gold, checks, backfill, security, monitoring |
+| `notebooks/` | set-up, Bronze, Silver, Gold, checks, backfill, security, monitoring, fraud model |
 | `pipeline/live.py` | live events from Kafka, and the history of every customer |
 | `src/lakehouse/` | functions shared by the notebooks, tested in `tests/contracts` |
 
@@ -15,8 +15,9 @@ Everything that runs in Databricks, as a bundle (Declarative Automation Bundles)
 
 | Job | Starts | Does |
 |---|---|---|
-| `gpnip_lakehouse` | by hand | files and Kafka to Bronze, Silver, Gold, then the checks |
+| `gpnip_lakehouse` | by hand | files and Kafka to Bronze, Silver, Gold, a fraud score for every new payment, then the checks |
 | `gpnip_backfill` | by hand, with `batch` (`2` or `1-9`) | events from S3 to Bronze, then the daily job |
+| `gpnip_train_fraud_model` | by hand, when a new model is wanted | loads the labels, trains, and changes the champion only for a better model |
 | `gpnip_live_stream` | paused; resume it while live data is sent | keeps the live pipeline on |
 
 These notebooks belong to no job and are run by hand: `01_setup`, `bronze/03_customer_changes`,
@@ -41,8 +42,15 @@ A notebook gets the first two from its job. To run it by hand, fill in the boxes
 - **Functions for `foreachBatch` stay in their notebook.** They run on another machine, which
   cannot import `src/`.
 
+## Fraud model
+
+The model is `gpnip.ml.fraud_model` in Unity Catalog. The alias `champion` marks the version
+that the daily job uses; its limits for CHALLENGE and BLOCK are tags of that version. To go
+back to an older version, move the alias. The daily job then scores all payments again.
+
 ## Tests
 
 `python -m pytest` checks the bundle and the shared functions. The Spark tests need
 `pip install -r requirements/spark.txt` and Java 17 or 21; without them they are skipped.
+The same goes for the fraud model and `requirements/ml.txt`.
 Jenkins always runs them.

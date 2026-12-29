@@ -42,6 +42,10 @@ CHECKS = [
      """SELECT CAST((SELECT sum(settled_usd) FROM gpnip.gold.daily_summary)
                  <> (SELECT sum(settled_usd) FROM gpnip.gold.fact_payments
                      WHERE is_approved IS NOT NULL) AS INT)"""),
+    ("ERROR", "every payment has one fraud score",
+     """SELECT (SELECT count(*) FROM gpnip.silver.transactions AS t
+                LEFT ANTI JOIN gpnip.gold.payment_risk AS r ON t.transaction_id = r.transaction_id)
+             + (SELECT count(*) - count(DISTINCT transaction_id) FROM gpnip.gold.payment_risk)"""),
     ("WARN", "no broken events in quarantine",
      "SELECT count(*) FROM gpnip.silver.events_quarantine"),
     ("WARN", "every payment has events",

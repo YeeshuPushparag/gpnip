@@ -17,6 +17,7 @@
 # MAGIC CREATE SCHEMA IF NOT EXISTS gpnip.gold       COMMENT 'Facts, dimensions and business results';
 # MAGIC CREATE SCHEMA IF NOT EXISTS gpnip.reference  COMMENT 'Small lookup tables, such as currencies';
 # MAGIC CREATE SCHEMA IF NOT EXISTS gpnip.monitoring COMMENT 'Checks, row counts and pipeline health';
+# MAGIC CREATE SCHEMA IF NOT EXISTS gpnip.ml         COMMENT 'Fraud model: answers, features and the model';
 
 # COMMAND ----------
 

@@ -38,7 +38,9 @@ def after(task):
 def cells(path):
     head, *rest = read(path).split("\n", 1)
     assert head == "# Databricks notebook source"
-    return [c.strip("\n") for c in rest[0].split("# COMMAND ----------")]
+    # The block that chooses the notebook's environment is not a cell.
+    text = re.sub(r"\A# /// script\n(?:# .*\n)+?# ///\n", "", rest[0])
+    return [c.strip("\n") for c in text.split("# COMMAND ----------")]
 
 
 # --- jobs ---------------------------------------------------------------------
@@ -62,11 +64,13 @@ def test_the_daily_job_runs_in_the_right_order():
         "gold_dimensions": {"silver_reference"},
         "gold_facts": {"silver_payments", "gold_dimensions"},
         "gold_results": {"gold_facts"},
-        "checks": {"gold_results"},
+        "fraud_features": {"silver_transactions"},
+        "fraud_scores": {"fraud_features"},
+        "checks": {"gold_results", "fraud_scores"},
     }
 
 
-@pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill"])
+@pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill", "gpnip_train_fraud_model"])
 def test_two_runs_never_share_a_checkpoint(job):
     assert JOBS[job]["max_concurrent_runs"] == 1
 
@@ -91,7 +95,7 @@ def test_the_live_stream_is_deployed_switched_off():
     assert JOBS["gpnip_live_stream"]["continuous"]["pause_status"] == "PAUSED"
 
 
-@pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill"])
+@pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill", "gpnip_train_fraud_model"])
 def test_a_job_sends_every_parameter_its_notebooks_read(job):
     sent = {p["name"] for p in JOBS[job]["parameters"]}
 
@@ -99,6 +103,21 @@ def test_a_job_sends_every_parameter_its_notebooks_read(job):
         if "notebook_task" in task:
             text = read(BUNDLE / "resources" / task["notebook_task"]["notebook_path"])
             assert set(re.findall(r'widgets\.get\("(\w+)"\)', text)) <= sent, task["task_key"]
+
+
+def test_the_daily_job_never_trains_and_never_reads_the_answers():
+    for name, task in LAKEHOUSE.items():
+        path = task["notebook_task"]["notebook_path"]
+        assert not path.endswith(("01_labels.py", "03_train.py")), name
+        assert "fraud_labels" not in read(BUNDLE / "resources" / path), name
+
+
+@pytest.mark.parametrize("name", ["03_train", "04_score"])
+def test_the_model_is_trained_and_used_in_the_same_environment(name):
+    # Another version of scikit-learn might not open the saved model.
+    text = read(BUNDLE / "notebooks" / "fraud" / f"{name}.py")
+    assert text.startswith('# Databricks notebook source\n# /// script\n'
+                           '# [tool.databricks.environment]\n# environment_version = "5"\n# ///\n')
 
 
 # --- pipeline -----------------------------------------------------------------

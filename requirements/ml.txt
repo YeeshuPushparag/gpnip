@@ -1,0 +1,5 @@
+# Runs the tests of the fraud model. The versions of Databricks' serverless environment 5,
+# which trains and uses the model. Without them those tests are skipped; Jenkins always runs them.
+scikit-learn==1.6.1
+pandas==2.2.3
+numpy==2.1.3
