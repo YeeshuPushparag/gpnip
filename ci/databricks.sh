@@ -5,7 +5,8 @@
 #   bash ci/databricks.sh deploy   deploy the saved plan, or make one first
 #
 # Needs DATABRICKS_HOST and DATABRICKS_TOKEN (Jenkins credentials). Everything else is
-# looked up: the bucket from the AWS account, the Kafka addresses from the running cluster.
+# looked up: the bucket from the AWS account, the Kafka addresses from the running cluster,
+# the SQL warehouse of the dashboards from the workspace.
 # The Databricks CLI is downloaded once, checked, and kept in Jenkins' own folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -78,6 +79,9 @@ look_up_values() {
     BUNDLE_VAR_kafka_brokers="$(tr ',' '\n' <<<"$brokers" | sort | paste -sd, -)"
     BUNDLE_VAR_data_bucket="gpnip-data-${account}"
     export BUNDLE_VAR_kafka_brokers BUNDLE_VAR_data_bucket
+
+    BUNDLE_VAR_warehouse_id="$(databricks warehouses list -o json | python3 ci/databricks_plan.py warehouse)"
+    export BUNDLE_VAR_warehouse_id
 }
 
 plan() {

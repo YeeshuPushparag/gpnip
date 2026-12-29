@@ -82,6 +82,17 @@ def test_the_live_job_must_run_exactly_one_pipeline(ids):
         databricks_plan.pipeline_id({"settings": {"tasks": tasks}})
 
 
+def test_the_dashboards_get_a_warehouse():
+    classic, serverless = {"id": "w-1", "name": "a"}, {"id": "w-2", "name": "b", "enable_serverless_compute": True}
+
+    assert databricks_plan.warehouse_id([classic]) == "w-1"
+    assert databricks_plan.warehouse_id([classic, serverless]) == "w-2"
+
+    for nothing in ([], None):
+        with pytest.raises(SystemExit, match="no SQL warehouse"):
+            databricks_plan.warehouse_id(nothing)
+
+
 # ---- the script ----
 
 CLI = r'''
@@ -90,6 +101,7 @@ echo "brokers $BUNDLE_VAR_kafka_brokers bucket $BUNDLE_VAR_data_bucket" >> "$STU
 case "$*" in
   "jobs get 7 -o json") echo '{"settings": {"tasks": [{"pipeline_task": {"pipeline_id": "p-1"}}]}}' ;;
   "jobs list -o json") echo "$STUB_JOBS" ;;
+  "warehouses list -o json") echo '[{"id": "w-1", "name": "Starter"}]' ;;
   *"summary -o json"*) echo "$STUB_SUMMARY" ;;
   *"plan -o json"*) printf '{"plan": {"resources.pipelines.gpnip_live": {"action": "%s"}}}' "$STUB_ACTION" ;;
 esac
@@ -196,7 +208,8 @@ def test_deploy_runs_exactly_the_saved_plan(job):
     result, calls = job("deploy")
 
     assert result.returncode == 0, result.stderr
-    assert calls[0] == "bundle deploy --plan ../databricks-plan.json"
+    bundle = [c for c in calls if c.startswith("bundle ")]
+    assert bundle[0] == "bundle deploy --plan ../databricks-plan.json"
     assert not (job.project / "databricks-plan.json").exists()
 
 

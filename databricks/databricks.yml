@@ -6,12 +6,14 @@ include:
   - resources/*.yml
 
 # No defaults: these values belong to one installation, and this repository is public.
-# Jenkins sets them as BUNDLE_VAR_kafka_brokers and BUNDLE_VAR_data_bucket.
+# ci/databricks.sh looks them up and sets them as BUNDLE_VAR_<name>.
 variables:
   kafka_brokers:
     description: Public addresses of the Kafka cluster, with a comma between them. A new cluster has new ones.
   data_bucket:
     description: S3 bucket with the simulator's files.
+  warehouse_id:
+    description: SQL warehouse that runs the queries of the dashboards.
 
 # The address of the workspace and the login come from the environment
 # (DATABRICKS_HOST, DATABRICKS_TOKEN), never from a file.

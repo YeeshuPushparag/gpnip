@@ -64,6 +64,14 @@ def pipeline_id(job):
     return ids.pop()
 
 
+def warehouse_id(rows):
+    """The SQL warehouse for the dashboards: a serverless one if there is a choice."""
+    if not rows:
+        raise SystemExit("error: the workspace has no SQL warehouse for the dashboards")
+
+    return min(rows, key=lambda row: (not row.get("enable_serverless_compute"), row["name"]))["id"]
+
+
 def bound(answer):
     """'name id' of everything the bundle manages already."""
     return [f"{name} {item['id']}"
@@ -87,6 +95,8 @@ def main(command, *args):
         print(job_id(json.load(sys.stdin), *args))
     elif command == "pipeline":
         print(pipeline_id(json.load(sys.stdin)))
+    elif command == "warehouse":
+        print(warehouse_id(json.load(sys.stdin)))
     elif command == "bound":
         print("\n".join(bound(json.load(sys.stdin))))
     else:

@@ -7,6 +7,7 @@ Everything that runs in Databricks, as a bundle (Declarative Automation Bundles)
 | `databricks.yml` | the bundle, its variables and its target |
 | `resources/jobs.yml` | the daily job, the backfill, the training of the fraud model and the job that keeps the live pipeline on |
 | `resources/pipeline.yml` | the live pipeline |
+| `resources/dashboards.yml`, `dashboards/` | the dashboards |
 | `notebooks/` | set-up, Bronze, Silver, Gold, checks, backfill, security, monitoring, fraud model |
 | `pipeline/live.py` | live events from Kafka, and the history of every customer |
 | `src/lakehouse/` | functions shared by the notebooks, tested in `tests/contracts` |
@@ -17,7 +18,7 @@ Everything that runs in Databricks, as a bundle (Declarative Automation Bundles)
 |---|---|---|
 | `gpnip_lakehouse` | by hand | files and Kafka to Bronze, Silver, Gold, a fraud score for every new payment, then the checks |
 | `gpnip_backfill` | by hand, with `batch` (`2` or `1-9`) | events from S3 to Bronze, then the daily job |
-| `gpnip_train_fraud_model` | by hand, when a new model is wanted | loads the labels, trains, and changes the champion only for a better model |
+| `gpnip_train_fraud_model` | by hand, when a new model is wanted; its monthly schedule is paused | loads the labels, trains, and changes the champion only for a better model |
 | `gpnip_live_stream` | paused; resume it while live data is sent | keeps the live pipeline on |
 
 These notebooks belong to no job and are run by hand: `01_setup`, `bronze/03_customer_changes`,
@@ -28,6 +29,7 @@ These notebooks belong to no job and are run by hand: `01_setup`, `bronze/03_cus
 | Value | Where it comes from |
 |---|---|
 | Kafka addresses | `BUNDLE_VAR_kafka_brokers`; a new cluster has new ones |
+| SQL warehouse | `BUNDLE_VAR_warehouse_id`; it runs the queries of the dashboards |
 | Bucket | `BUNDLE_VAR_data_bucket`; its name contains the AWS account id |
 | Workspace and login | `DATABRICKS_HOST` and `DATABRICKS_TOKEN` |
 | Key for the hash codes | the Databricks secret `gpnip/hash_key` |
@@ -47,6 +49,12 @@ A notebook gets the first two from its job. To run it by hand, fill in the boxes
 The model is `gpnip.ml.fraud_model` in Unity Catalog. The alias `champion` marks the version
 that the daily job uses; its limits for CHALLENGE and BLOCK are tags of that version. To go
 back to an older version, move the alias. The daily job then scores all payments again.
+
+## Dashboards
+
+`GPNIP Payments` reads only Gold tables. A deployment publishes it. To change it, change the
+file `dashboards/payments.lvdash.json`. A dashboard that was changed in the workspace stops
+the next deployment, so that nobody's work is overwritten without a word.
 
 ## Tests
 

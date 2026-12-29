@@ -101,6 +101,12 @@ resources:
     gpnip_train_fraud_model:
       name: gpnip_train_fraud_model
       max_concurrent_runs: 1
+      # The 1st of every month at 03:00. Paused, because the simulated data does not change by
+      # itself, so every training would give the same model.
+      schedule:
+        quartz_cron_expression: "0 0 3 1 * ?"
+        timezone_id: Asia/Kolkata
+        pause_status: PAUSED
       email_notifications:
         on_failure:
           - ${workspace.current_user.userName}

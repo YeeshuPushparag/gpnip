@@ -10,7 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = ROOT / "databricks"
 NOTEBOOKS = sorted((BUNDLE / "notebooks").rglob("*.py"))
-FILES = sorted(p for p in BUNDLE.rglob("*") if p.is_file() and p.suffix in {".py", ".yml", ".md"})
+FILES = sorted(p for p in BUNDLE.rglob("*") if p.is_file() and p.suffix in {".py", ".yml", ".md", ".json"})
 
 sys.path.insert(0, str(BUNDLE / "src"))
 from lakehouse.batches import batch_files  # noqa: E402
@@ -91,6 +91,11 @@ def test_a_backfill_ends_with_the_daily_job():
     assert after(lakehouse) == {"backfill"}
 
 
+def test_the_monthly_training_is_deployed_switched_off():
+    schedule = JOBS["gpnip_train_fraud_model"]["schedule"]
+    assert (schedule["quartz_cron_expression"], schedule["pause_status"]) == ("0 0 3 1 * ?", "PAUSED")
+
+
 def test_the_live_stream_is_deployed_switched_off():
     assert JOBS["gpnip_live_stream"]["continuous"]["pause_status"] == "PAUSED"
 
@@ -156,7 +161,7 @@ def test_a_deleted_customer_does_not_stop_the_pipeline():
 # --- values that do not belong in the code --------------------------------------
 
 def test_no_variable_has_a_value_in_the_repository():
-    assert set(CONFIG["variables"]) == {"kafka_brokers", "data_bucket"}
+    assert set(CONFIG["variables"]) == {"kafka_brokers", "data_bucket", "warehouse_id"}
     assert not [name for name, v in CONFIG["variables"].items() if "default" in v]
 
 

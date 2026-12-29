@@ -1,0 +1,755 @@
+{
+  "datasets": [
+    {
+      "name": "totals",
+      "displayName": "Totals",
+      "queryLines": [
+        "SELECT\n",
+        "  sum(payments)                       AS payments,\n",
+        "  sum(approved) / sum(payments)       AS approval_rate,\n",
+        "  sum(settled_usd)                    AS settled_usd,\n",
+        "  sum(refunded_usd)                   AS refunded_usd,\n",
+        "  sum(charged_back_usd)               AS charged_back_usd,\n",
+        "  sum(net_usd)                        AS net_usd\n",
+        "FROM gpnip.gold.daily_summary"
+      ]
+    },
+    {
+      "name": "per_day",
+      "displayName": "Payments per day",
+      "queryLines": [
+        "SELECT date, 'Approved' AS result, approved AS payments\n",
+        "FROM gpnip.gold.daily_summary\n",
+        "UNION ALL\n",
+        "SELECT date, 'Declined', payments - approved\n",
+        "FROM gpnip.gold.daily_summary"
+      ]
+    },
+    {
+      "name": "money_per_day",
+      "displayName": "Money per day",
+      "queryLines": [
+        "SELECT date, settled_usd, net_usd\n",
+        "FROM gpnip.gold.daily_summary"
+      ]
+    },
+    {
+      "name": "categories",
+      "displayName": "Shop categories",
+      "queryLines": [
+        "SELECT\n",
+        "  initcap(replace(merchant_category, '_', ' ')) AS category,\n",
+        "  sum(settled_usd)                              AS settled_usd\n",
+        "FROM gpnip.gold.merchant_performance\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "countries",
+      "displayName": "Countries",
+      "queryLines": [
+        "SELECT country, sum(settled_usd) AS settled_usd\n",
+        "FROM gpnip.gold.merchant_performance\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "declines",
+      "displayName": "Declined payments per bank",
+      "queryLines": [
+        "SELECT\n",
+        "  issuer_id AS bank,\n",
+        "  stack(4,\n",
+        "    'Over the limit',        declined_over_limit,\n",
+        "    'Restricted card',       declined_restricted_card,\n",
+        "    'Suspected fraud',       declined_suspected_fraud,\n",
+        "    'Failed authentication', declined_authentication\n",
+        "  ) AS (reason, payments)\n",
+        "FROM gpnip.gold.issuer_performance"
+      ]
+    },
+    {
+      "name": "top_merchants",
+      "displayName": "Best merchants",
+      "queryLines": [
+        "SELECT\n",
+        "  merchant_name                                 AS merchant,\n",
+        "  initcap(replace(merchant_category, '_', ' ')) AS category,\n",
+        "  country,\n",
+        "  payments,\n",
+        "  approval_percent,\n",
+        "  CAST(settled_usd AS DECIMAL(18,0))            AS settled_usd,\n",
+        "  disputes\n",
+        "FROM gpnip.gold.merchant_performance\n",
+        "ORDER BY settled_usd DESC\n",
+        "LIMIT 10"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "payments",
+      "displayName": "Payments",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# GPNIP payments"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "subtitle",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Simulated card payments, from the Gold tables. All money in US dollars, at fixed example rates."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "payments",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "fields": [
+                    {
+                      "name": "sum(payments)",
+                      "expression": "SUM(`payments`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(payments)",
+                  "displayName": "Payments",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Payments"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "approval_rate",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "fields": [
+                    {
+                      "name": "sum(approval_rate)",
+                      "expression": "SUM(`approval_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(approval_rate)",
+                  "displayName": "Approved",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Approved"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "settled",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "fields": [
+                    {
+                      "name": "sum(settled_usd)",
+                      "expression": "SUM(`settled_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(settled_usd)",
+                  "displayName": "Settled",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Settled"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "net",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "fields": [
+                    {
+                      "name": "sum(net_usd)",
+                      "expression": "SUM(`net_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(net_usd)",
+                  "displayName": "Left after refunds and chargebacks",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Left after refunds and chargebacks"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "payments_per_day",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "per_day",
+                  "fields": [
+                    {
+                      "name": "date",
+                      "expression": "`date`"
+                    },
+                    {
+                      "name": "sum(payments)",
+                      "expression": "SUM(`payments`)"
+                    },
+                    {
+                      "name": "result",
+                      "expression": "`result`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "date",
+                  "displayName": "Day",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(payments)",
+                  "displayName": "Payments",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "result",
+                  "displayName": "Result",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Payments per day"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "money_per_day",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "money_per_day",
+                  "fields": [
+                    {
+                      "name": "date",
+                      "expression": "`date`"
+                    },
+                    {
+                      "name": "sum(settled_usd)",
+                      "expression": "SUM(`settled_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "date",
+                  "displayName": "Day",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(settled_usd)",
+                  "displayName": "US dollars",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Settled money, by day of the payment"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "categories",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "categories",
+                  "fields": [
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    },
+                    {
+                      "name": "sum(settled_usd)",
+                      "expression": "SUM(`settled_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(settled_usd)",
+                  "displayName": "US dollars",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "category",
+                  "displayName": "Category",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Settled money by shop category"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "declines",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "declines",
+                  "fields": [
+                    {
+                      "name": "bank",
+                      "expression": "`bank`"
+                    },
+                    {
+                      "name": "sum(payments)",
+                      "expression": "SUM(`payments`)"
+                    },
+                    {
+                      "name": "reason",
+                      "expression": "`reason`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "bank",
+                  "displayName": "Bank",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(payments)",
+                  "displayName": "Declined payments",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "reason",
+                  "displayName": "Reason",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Why banks decline payments"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "countries",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "countries",
+                  "fields": [
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "sum(settled_usd)",
+                      "expression": "SUM(`settled_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(settled_usd)",
+                  "displayName": "US dollars",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "country",
+                  "displayName": "Country",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Settled money by country of the shop"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 17,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "top_merchants",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_merchants",
+                  "fields": [
+                    {
+                      "name": "merchant",
+                      "expression": "`merchant`"
+                    },
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    },
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "payments",
+                      "expression": "`payments`"
+                    },
+                    {
+                      "name": "approval_percent",
+                      "expression": "`approval_percent`"
+                    },
+                    {
+                      "name": "settled_usd",
+                      "expression": "`settled_usd`"
+                    },
+                    {
+                      "name": "disputes",
+                      "expression": "`disputes`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "merchant",
+                    "displayName": "Merchant"
+                  },
+                  {
+                    "fieldName": "category",
+                    "displayName": "Category"
+                  },
+                  {
+                    "fieldName": "country",
+                    "displayName": "Country"
+                  },
+                  {
+                    "fieldName": "payments",
+                    "displayName": "Payments"
+                  },
+                  {
+                    "fieldName": "approval_percent",
+                    "displayName": "Approved, %"
+                  },
+                  {
+                    "fieldName": "settled_usd",
+                    "displayName": "Settled, US dollars"
+                  },
+                  {
+                    "fieldName": "disputes",
+                    "displayName": "Disputes"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "The 10 merchants with the most settled money"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 23,
+            "width": 12,
+            "height": 7
+          }
+        }
+      ]
+    }
+  ]
+}
