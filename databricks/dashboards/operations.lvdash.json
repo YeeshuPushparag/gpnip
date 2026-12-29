@@ -1,0 +1,1353 @@
+{
+  "datasets": [
+    {
+      "name": "latest",
+      "displayName": "Latest checks in numbers",
+      "queryLines": [
+        "SELECT\n",
+        "  count_if(passed)                                AS passed,\n",
+        "  count_if(NOT passed)                            AS failed,\n",
+        "  round(timestampdiff(MINUTE, max(checked_at), current_timestamp()) / 60, 1) AS hours_ago\n",
+        "FROM gpnip.monitoring.check_results\n",
+        "WHERE checked_at = (SELECT max(checked_at) FROM gpnip.monitoring.check_results)"
+      ]
+    },
+    {
+      "name": "checks",
+      "displayName": "Latest checks",
+      "queryLines": [
+        "SELECT\n",
+        "  CASE WHEN passed THEN 'ok' ELSE level END AS result,\n",
+        "  check_name,\n",
+        "  wrong_rows,\n",
+        "  level\n",
+        "FROM gpnip.monitoring.check_results\n",
+        "WHERE checked_at = (SELECT max(checked_at) FROM gpnip.monitoring.check_results)\n",
+        "ORDER BY passed, level, check_name"
+      ]
+    },
+    {
+      "name": "failures",
+      "displayName": "Failed runs",
+      "queryLines": [
+        "WITH our_jobs AS (\n",
+        "  SELECT job_id, max_by(name, change_time) AS name\n",
+        "  FROM system.lakeflow.jobs\n",
+        "  WHERE name LIKE 'gpnip%'\n",
+        "  GROUP BY job_id\n",
+        "),\n",
+        "runs AS (\n",
+        "  SELECT\n",
+        "    j.name                                              AS job,\n",
+        "    t.run_id,\n",
+        "    min(t.period_start_time)                            AS started,\n",
+        "    sum(unix_timestamp(t.period_end_time) - unix_timestamp(t.period_start_time)) / 60 AS minutes,\n",
+        "    max_by(t.result_state, t.period_end_time)\n",
+        "      FILTER (WHERE t.result_state IS NOT NULL)         AS result\n",
+        "  FROM system.lakeflow.job_run_timeline AS t\n",
+        "  JOIN our_jobs                         AS j ON t.job_id = j.job_id\n",
+        "  WHERE t.period_start_time >= current_date() - INTERVAL 30 DAYS\n",
+        "  GROUP BY ALL\n",
+        ")\n",
+        "\n",
+        "SELECT count_if(result <> 'SUCCEEDED' AND started >= current_date() - INTERVAL 7 DAYS) AS failed_runs\n",
+        "FROM runs"
+      ]
+    },
+    {
+      "name": "runs_per_day",
+      "displayName": "Runs per day",
+      "queryLines": [
+        "WITH our_jobs AS (\n",
+        "  SELECT job_id, max_by(name, change_time) AS name\n",
+        "  FROM system.lakeflow.jobs\n",
+        "  WHERE name LIKE 'gpnip%'\n",
+        "  GROUP BY job_id\n",
+        "),\n",
+        "runs AS (\n",
+        "  SELECT\n",
+        "    j.name                                              AS job,\n",
+        "    t.run_id,\n",
+        "    min(t.period_start_time)                            AS started,\n",
+        "    sum(unix_timestamp(t.period_end_time) - unix_timestamp(t.period_start_time)) / 60 AS minutes,\n",
+        "    max_by(t.result_state, t.period_end_time)\n",
+        "      FILTER (WHERE t.result_state IS NOT NULL)         AS result\n",
+        "  FROM system.lakeflow.job_run_timeline AS t\n",
+        "  JOIN our_jobs                         AS j ON t.job_id = j.job_id\n",
+        "  WHERE t.period_start_time >= current_date() - INTERVAL 30 DAYS\n",
+        "  GROUP BY ALL\n",
+        ")\n",
+        "\n",
+        "SELECT\n",
+        "  CAST(started AS DATE)                                       AS day,\n",
+        "  CASE WHEN result = 'SUCCEEDED' THEN 'Good' ELSE 'Not good' END AS result,\n",
+        "  count(*)                                                    AS runs\n",
+        "FROM runs\n",
+        "WHERE result IS NOT NULL\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "daily_job",
+      "displayName": "Length of the daily job",
+      "queryLines": [
+        "WITH our_jobs AS (\n",
+        "  SELECT job_id, max_by(name, change_time) AS name\n",
+        "  FROM system.lakeflow.jobs\n",
+        "  WHERE name LIKE 'gpnip%'\n",
+        "  GROUP BY job_id\n",
+        "),\n",
+        "runs AS (\n",
+        "  SELECT\n",
+        "    j.name                                              AS job,\n",
+        "    t.run_id,\n",
+        "    min(t.period_start_time)                            AS started,\n",
+        "    sum(unix_timestamp(t.period_end_time) - unix_timestamp(t.period_start_time)) / 60 AS minutes,\n",
+        "    max_by(t.result_state, t.period_end_time)\n",
+        "      FILTER (WHERE t.result_state IS NOT NULL)         AS result\n",
+        "  FROM system.lakeflow.job_run_timeline AS t\n",
+        "  JOIN our_jobs                         AS j ON t.job_id = j.job_id\n",
+        "  WHERE t.period_start_time >= current_date() - INTERVAL 30 DAYS\n",
+        "  GROUP BY ALL\n",
+        ")\n",
+        "\n",
+        "SELECT date_format(started, 'MM-dd HH:mm') AS started_at, round(minutes, 1) AS minutes\n",
+        "FROM runs\n",
+        "WHERE job = 'gpnip_lakehouse' AND result = 'SUCCEEDED'\n",
+        "ORDER BY started DESC\n",
+        "LIMIT 15"
+      ]
+    },
+    {
+      "name": "tasks",
+      "displayName": "Length of the tasks",
+      "queryLines": [
+        "WITH runs AS (\n",
+        "  SELECT\n",
+        "    task_key, run_id,\n",
+        "    min(period_start_time) AS started,\n",
+        "    sum(unix_timestamp(period_end_time) - unix_timestamp(period_start_time)) AS seconds\n",
+        "  FROM system.lakeflow.job_task_run_timeline\n",
+        "  WHERE job_id IN (SELECT job_id FROM system.lakeflow.jobs WHERE name = 'gpnip_lakehouse')\n",
+        "    AND period_start_time >= current_date() - INTERVAL 30 DAYS\n",
+        "  GROUP BY ALL\n",
+        ")\n",
+        "SELECT\n",
+        "  task_key AS task,\n",
+        "  stack(2,\n",
+        "    'Normal (median)', CAST(median(seconds) AS DOUBLE),\n",
+        "    'Latest run',      CAST(max_by(seconds, started) AS DOUBLE)\n",
+        "  ) AS (run, seconds)\n",
+        "FROM runs\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "rules",
+      "displayName": "Rules of the live pipeline",
+      "queryLines": [
+        "WITH results AS (\n",
+        "  SELECT explode(from_json(\n",
+        "    details:flow_progress.data_quality.expectations::STRING,\n",
+        "    'array<struct<name:string, dataset:string, passed_records:bigint, failed_records:bigint>>'\n",
+        "  )) AS rule\n",
+        "  FROM gpnip.monitoring.pipeline_log\n",
+        "  WHERE event_type = 'flow_progress'\n",
+        ")\n",
+        "SELECT\n",
+        "  replace(rule.name, '_', ' ') AS rule_name,\n",
+        "  sum(rule.passed_records)     AS events_passed,\n",
+        "  sum(rule.failed_records)     AS events_failed\n",
+        "FROM results\n",
+        "GROUP BY ALL\n",
+        "ORDER BY rule_name"
+      ]
+    },
+    {
+      "name": "usage",
+      "displayName": "Used compute per day",
+      "queryLines": [
+        "SELECT usage_date, initcap(replace(billing_origin_product, '_', ' ')) AS product, sum(usage_quantity) AS dbu\n",
+        "FROM system.billing.usage\n",
+        "WHERE usage_date >= current_date() - INTERVAL 30 DAYS AND usage_unit = 'DBU'\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "live_totals",
+      "displayName": "Live show in numbers",
+      "queryLines": [
+        "SELECT\n",
+        "  sum(events)                                         AS events,\n",
+        "  sum(approved)                                       AS approved,\n",
+        "  sum(fraud_signals)                                  AS fraud_signals,\n",
+        "  sum(events * average_delay_seconds) / sum(events)   AS delay\n",
+        "FROM gpnip.realtime.payments_per_minute\n",
+        "WHERE minute > (SELECT max(minute) FROM gpnip.realtime.payments_per_minute) - INTERVAL 2 HOURS"
+      ]
+    },
+    {
+      "name": "live",
+      "displayName": "Live show by minute",
+      "queryLines": [
+        "SELECT minute, events, average_delay_seconds, approved_usd\n",
+        "FROM gpnip.realtime.payments_per_minute\n",
+        "WHERE minute > (SELECT max(minute) FROM gpnip.realtime.payments_per_minute) - INTERVAL 2 HOURS"
+      ]
+    },
+    {
+      "name": "live_payments",
+      "displayName": "Live payments by minute",
+      "queryLines": [
+        "SELECT minute, stack(2, 'Approved', approved, 'Declined', declined) AS (result, payments)\n",
+        "FROM gpnip.realtime.payments_per_minute\n",
+        "WHERE minute > (SELECT max(minute) FROM gpnip.realtime.payments_per_minute) - INTERVAL 2 HOURS"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "monitoring",
+      "displayName": "Monitoring",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## GPNIP operations"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "subtitle",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Is the platform healthy? The system tables can be some hours behind. All times are UTC."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "checks_passed",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "latest",
+                  "fields": [
+                    {
+                      "name": "sum(passed)",
+                      "expression": "SUM(`passed`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(passed)",
+                  "displayName": "Checks passed",
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Checks passed"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "checks_failed",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "latest",
+                  "fields": [
+                    {
+                      "name": "sum(failed)",
+                      "expression": "SUM(`failed`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(failed)",
+                  "displayName": "Checks failed",
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Checks failed"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "checked_ago",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "latest",
+                  "fields": [
+                    {
+                      "name": "sum(hours_ago)",
+                      "expression": "SUM(`hours_ago`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(hours_ago)",
+                  "displayName": "Hours since the last check",
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Hours since the last check"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "failed_runs",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "failures",
+                  "fields": [
+                    {
+                      "name": "sum(failed_runs)",
+                      "expression": "SUM(`failed_runs`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(failed_runs)",
+                  "displayName": "Runs that failed in the last 7 days",
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Runs that failed in the last 7 days"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "checks",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "checks",
+                  "fields": [
+                    {
+                      "name": "result",
+                      "expression": "`result`"
+                    },
+                    {
+                      "name": "check_name",
+                      "expression": "`check_name`"
+                    },
+                    {
+                      "name": "wrong_rows",
+                      "expression": "`wrong_rows`"
+                    },
+                    {
+                      "name": "level",
+                      "expression": "`level`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "result",
+                    "displayName": "Result"
+                  },
+                  {
+                    "fieldName": "check_name",
+                    "displayName": "What must be true"
+                  },
+                  {
+                    "fieldName": "wrong_rows",
+                    "displayName": "Wrong rows"
+                  },
+                  {
+                    "fieldName": "level",
+                    "displayName": "Level"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Checks of the latest daily run"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "tasks",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "tasks",
+                  "fields": [
+                    {
+                      "name": "task",
+                      "expression": "`task`"
+                    },
+                    {
+                      "name": "sum(seconds)",
+                      "expression": "SUM(`seconds`)"
+                    },
+                    {
+                      "name": "run",
+                      "expression": "`run`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(seconds)",
+                  "displayName": "Seconds",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "task",
+                  "displayName": "Task",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "run",
+                  "displayName": "Run",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "How long the tasks of the daily job take",
+                "showDescription": true,
+                "description": "Good days: the latest run is close to the normal one"
+              },
+              "mark": {
+                "layout": "group"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 5,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "runs_per_day",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "runs_per_day",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "sum(runs)",
+                      "expression": "SUM(`runs`)"
+                    },
+                    {
+                      "name": "result",
+                      "expression": "`result`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "day",
+                  "displayName": "Day",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(runs)",
+                  "displayName": "Runs",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "result",
+                  "displayName": "Result",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Good",
+                        "color": {
+                          "themeColorType": "visualizationColors",
+                          "position": 3
+                        }
+                      },
+                      {
+                        "value": "Not good",
+                        "color": {
+                          "themeColorType": "visualizationColors",
+                          "position": 4
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Runs of all GPNIP jobs per day"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 13,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "daily_job",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "daily_job",
+                  "fields": [
+                    {
+                      "name": "started_at",
+                      "expression": "`started_at`"
+                    },
+                    {
+                      "name": "sum(minutes)",
+                      "expression": "SUM(`minutes`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "started_at",
+                  "displayName": "Started",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(minutes)",
+                  "displayName": "Minutes",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Length of the last 15 daily runs"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 13,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "rules",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "rules",
+                  "fields": [
+                    {
+                      "name": "rule_name",
+                      "expression": "`rule_name`"
+                    },
+                    {
+                      "name": "events_passed",
+                      "expression": "`events_passed`"
+                    },
+                    {
+                      "name": "events_failed",
+                      "expression": "`events_failed`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "rule_name",
+                    "displayName": "Rule"
+                  },
+                  {
+                    "fieldName": "events_passed",
+                    "displayName": "Events that passed"
+                  },
+                  {
+                    "fieldName": "events_failed",
+                    "displayName": "Events that failed"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Rules of the live pipeline"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 19,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "usage",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "usage",
+                  "fields": [
+                    {
+                      "name": "usage_date",
+                      "expression": "`usage_date`"
+                    },
+                    {
+                      "name": "sum(dbu)",
+                      "expression": "SUM(`dbu`)"
+                    },
+                    {
+                      "name": "product",
+                      "expression": "`product`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "usage_date",
+                  "displayName": "Day",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(dbu)",
+                  "displayName": "DBU",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "product",
+                  "displayName": "Product",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Used compute per day, in DBU"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 19,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "live",
+      "displayName": "Live",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "live_title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Live payments"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "live_subtitle",
+            "multilineTextboxSpec": {
+              "lines": [
+                "The latest live show: events from Kafka, one bar for each minute. While events are sent, refresh the page to see new minutes."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "live_events",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "live_totals",
+                  "fields": [
+                    {
+                      "name": "sum(events)",
+                      "expression": "SUM(`events`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(events)",
+                  "displayName": "Events",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Events"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "live_approved",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "live_totals",
+                  "fields": [
+                    {
+                      "name": "sum(approved)",
+                      "expression": "SUM(`approved`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(approved)",
+                  "displayName": "Approved payments",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Approved payments"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "live_fraud",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "live_totals",
+                  "fields": [
+                    {
+                      "name": "sum(fraud_signals)",
+                      "expression": "SUM(`fraud_signals`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(fraud_signals)",
+                  "displayName": "Fraud signals",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Fraud signals"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "live_delay",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "live_totals",
+                  "fields": [
+                    {
+                      "name": "sum(delay)",
+                      "expression": "SUM(`delay`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(delay)",
+                  "displayName": "Average delay from Kafka, seconds",
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Average delay from Kafka, seconds"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "events_per_minute",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "live",
+                  "fields": [
+                    {
+                      "name": "minute",
+                      "expression": "`minute`"
+                    },
+                    {
+                      "name": "sum(events)",
+                      "expression": "SUM(`events`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "minute",
+                  "displayName": "Minute",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(events)",
+                  "displayName": "Events",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Events per minute"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "live_payments",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "live_payments",
+                  "fields": [
+                    {
+                      "name": "minute",
+                      "expression": "`minute`"
+                    },
+                    {
+                      "name": "sum(payments)",
+                      "expression": "SUM(`payments`)"
+                    },
+                    {
+                      "name": "result",
+                      "expression": "`result`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "minute",
+                  "displayName": "Minute",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(payments)",
+                  "displayName": "Payments",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "result",
+                  "displayName": "Result",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Approved and declined payments per minute"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "delay_per_minute",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "live",
+                  "fields": [
+                    {
+                      "name": "minute",
+                      "expression": "`minute`"
+                    },
+                    {
+                      "name": "sum(average_delay_seconds)",
+                      "expression": "SUM(`average_delay_seconds`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "minute",
+                  "displayName": "Minute",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(average_delay_seconds)",
+                  "displayName": "Seconds",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Delay per minute"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "money_per_minute",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "live",
+                  "fields": [
+                    {
+                      "name": "minute",
+                      "expression": "`minute`"
+                    },
+                    {
+                      "name": "sum(approved_usd)",
+                      "expression": "SUM(`approved_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "minute",
+                  "displayName": "Minute",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(approved_usd)",
+                  "displayName": "US dollars",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Approved money per minute"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 12,
+            "height": 6
+          }
+        }
+      ]
+    }
+  ]
+}

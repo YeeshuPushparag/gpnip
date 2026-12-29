@@ -14,3 +14,10 @@ resources:
       file_path: ../dashboards/fraud.lvdash.json
       warehouse_id: ${var.warehouse_id}
       embed_credentials: false
+
+    # Reads the check results, the live tables and Databricks' own system tables.
+    gpnip_operations:
+      display_name: GPNIP Operations
+      file_path: ../dashboards/operations.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      embed_credentials: false

@@ -68,27 +68,26 @@ def test_every_chart_finds_its_data_and_its_columns(name):
 
 @pytest.mark.parametrize("name", DASHBOARDS)
 def test_no_two_charts_overlap_and_no_row_has_a_gap(name):
-    dashboard = load(name)
-    taken = {}
-
-    for page in dashboard["pages"]:
+    for page in load(name)["pages"]:
         assert page["layoutVersion"] == "GRID_V1"
+        taken = {}
 
-    for item in widgets(dashboard):
-        place = item["position"]
+        for item in page["layout"]:
+            place = item["position"]
 
-        for x in range(place["x"], place["x"] + place["width"]):
-            for y in range(place["y"], place["y"] + place["height"]):
-                assert (x, y) not in taken, (item["widget"]["name"], taken.get((x, y)))
-                taken[x, y] = item["widget"]["name"]
+            for x in range(place["x"], place["x"] + place["width"]):
+                for y in range(place["y"], place["y"] + place["height"]):
+                    assert (x, y) not in taken, (item["widget"]["name"], taken.get((x, y)))
+                    taken[x, y] = item["widget"]["name"]
 
-    height = max(y for _, y in taken) + 1
-    assert set(taken) == {(x, y) for x in range(12) for y in range(height)}
+        height = max(y for _, y in taken) + 1
+        assert set(taken) == {(x, y) for x in range(12) for y in range(height)}
 
 
 @pytest.mark.parametrize("name, schemas", [
     ("gpnip_payments", {"gold"}),
     ("gpnip_fraud", {"gold", "ml"}),
+    ("gpnip_operations", {"monitoring", "realtime"}),
 ])
 def test_a_dashboard_reads_only_the_allowed_schemas(name, schemas):
     assert set(re.findall(r"gpnip\.(\w+)\.", json.dumps(load(name)))) == schemas
