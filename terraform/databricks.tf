@@ -101,8 +101,9 @@ resource "aws_iam_role" "databricks_s3" {
   assume_role_policy = data.aws_iam_policy_document.databricks_trust["s3"].json
 }
 
-# Reading only, and only historical/. The fraud labels (labels/) are outside it, so
-# they cannot be loaded into a table by mistake.
+# Reading only, and only two folders: historical/, and labels/ for training the fraud
+# model. In Databricks they are two external locations, so loading historical/ can never
+# bring in a label by mistake (ADR 0031).
 data "aws_iam_policy_document" "databricks_s3" {
   statement {
     sid       = "Itself"
@@ -117,21 +118,24 @@ data "aws_iam_policy_document" "databricks_s3" {
   }
 
   statement {
-    sid       = "ListHistorical"
+    sid       = "ListTheTwoFolders"
     actions   = ["s3:ListBucket"]
     resources = [module.s3.bucket_arn]
 
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = ["historical", "historical/*"]
+      values   = ["historical", "historical/*", "labels", "labels/*"]
     }
   }
 
   statement {
-    sid       = "ReadHistorical"
-    actions   = ["s3:GetObject"]
-    resources = ["${module.s3.bucket_arn}/historical/*"]
+    sid     = "ReadTheTwoFolders"
+    actions = ["s3:GetObject"]
+    resources = [
+      "${module.s3.bucket_arn}/historical/*",
+      "${module.s3.bucket_arn}/labels/*",
+    ]
   }
 }
 

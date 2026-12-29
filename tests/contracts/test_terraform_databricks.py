@@ -55,16 +55,23 @@ def test_only_our_databricks_credential_and_the_role_itself_can_use_it():
     assert "each.value" in itself["values"][0]
 
 
-def test_the_s3_role_only_reads_the_historical_files():
+def test_the_s3_role_only_reads_the_files_and_the_labels():
     policy = POLICIES["databricks_s3"]
 
     assert {a for s in policy.values() for a in s["actions"]} == {
         "sts:AssumeRole", "s3:GetBucketLocation", "s3:ListBucket", "s3:GetObject"}
-    assert [r.split("}")[-1] for r in policy["ReadHistorical"]["resources"]] == ["/historical/*"]
+    assert [r.split("}")[-1] for r in policy["ReadTheTwoFolders"]["resources"]] == [
+        "/historical/*", "/labels/*"]
 
-    (condition,) = policy["ListHistorical"]["condition"]
+    (condition,) = policy["ListTheTwoFolders"]["condition"]
     assert condition["variable"] == "s3:prefix"
-    assert condition["values"] == ["historical", "historical/*"]
+    assert condition["values"] == ["historical", "historical/*", "labels", "labels/*"]
+
+
+def test_the_labels_are_not_in_the_folder_of_the_daily_job():
+    # Two folders, two external locations: loading the one never brings in the other.
+    for notebook in (TERRAFORM.parent / "databricks" / "notebooks" / "bronze").glob("*.py"):
+        assert "labels" not in notebook.read_text(encoding="utf-8")
 
 
 def test_the_files_databricks_needs_are_where_the_role_may_read():
