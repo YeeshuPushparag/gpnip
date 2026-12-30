@@ -89,10 +89,10 @@ def test_only_a_clearly_better_model_becomes_the_champion(new, champion, expecte
 # --- the features, run by a real Spark ----------------------------------------------
 
 def feature_query():
-    sql = "\n".join(line.removeprefix("# MAGIC").removeprefix(" ")
-                    for line in NOTEBOOK.split("# COMMAND ----------")[1].strip().split("\n")[1:])
-    query = sql[sql.index("\nAS\n") + 4:].rstrip().rstrip(";")
-    return query.replace("gpnip.silver.transactions", "transactions")
+    """The clues of the payments that have none yet; here that is every payment."""
+    sql = "\n".join(line.removeprefix("# MAGIC").removeprefix(" ") for line in NOTEBOOK.split("\n"))
+    query = sql.split("TEMP VIEW new_clues AS\n")[1].split(";")[0]
+    return query.replace("gpnip.silver.transactions", "transactions").replace("gpnip.ml.payment_features", "no_clues")
 
 
 @pytest.fixture(scope="module")
@@ -127,6 +127,7 @@ def features(spark, *rows):
             "'FUEL' AS merchant_category", "'POS' AS channel", "false AS is_cross_border",
         ).createOrReplaceTempView("transactions")
     )
+    spark.createDataFrame([], "transaction_id string").createOrReplaceTempView("no_clues")
     return {row.transaction_id: row for row in spark.sql(feature_query()).collect()}
 
 
