@@ -1,0 +1,12 @@
+command: ["streamlit", "run", "app.py"]
+
+env:
+  # The id comes from the app's resource with this name (resources/app.yml).
+  - name: WAREHOUSE_ID
+    valueFrom: sql-warehouse
+  - name: TIME_ZONE
+    value: Asia/Kolkata
+  - name: STREAMLIT_CLIENT_TOOLBAR_MODE
+    value: minimal
+  - name: STREAMLIT_BROWSER_GATHER_USAGE_STATS
+    value: "false"

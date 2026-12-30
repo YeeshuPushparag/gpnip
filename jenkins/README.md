@@ -105,6 +105,9 @@ switches the live stream; a deployment leaves it as it is.
 | `plan` | Shows what would change. Changes nothing. | no |
 | `bind` | Once: the bundle takes over the pipeline and jobs that exist already. Their settings and data stay as they are until `deploy`. | no |
 | `deploy` | Uploads the code and updates the jobs and the pipeline. Starts nothing. | yes |
+| `live-on`, `live-off` | Switch the live stream. Airflow does the same with its live workflows. | no |
+| `app-on` | Gives the analyst's app its rights and starts it with the deployed code. Also after a change of the app. | no |
+| `app-off` | Stops the app. The Free Edition stops it by itself after 24 hours. | no |
 
 - A plan that would create a second live pipeline or delete anything is refused.
 - The Kafka addresses and the bucket are looked up in AWS. Kafka must be public.

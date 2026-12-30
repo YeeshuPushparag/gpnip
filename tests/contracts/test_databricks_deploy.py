@@ -349,6 +349,17 @@ def test_a_deployment_keeps_the_live_stream_as_it_is(job, names, now, expected):
     assert re.findall(r"^live (\w+)\ncli|^cli bundle deploy.*\nlive (\w+)", job.log.read_text(), re.M)[-1][1] == expected
 
 
+@needs_bash
+def test_the_app_gets_its_rights_before_it_starts(job):
+    result, calls = job("app-on")
+    assert result.returncode == 0, result.stderr
+    assert [c for c in calls if c.startswith(("bundle", "apps"))] == [
+        "bundle run gpnip_app_rights", "bundle run gpnip_analyst"]
+
+    result, calls = job("app-off")
+    assert result.returncode == 0 and calls == ["apps stop gpnip-analyst"]
+
+
 def test_the_manual_job_never_starts_by_itself_and_plans_first():
     assert not re.search(r"triggers|cron|pollSCM|githubPush", JOB)
     choices = re.search(r"choices: \[([^\]]+)\]", JOB).group(1)

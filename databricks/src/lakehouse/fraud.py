@@ -35,6 +35,15 @@ def prepare(payments):
     return payments.astype({name: "float" for name in NUMBERS})
 
 
+def answers(payments):
+    """What the model learns: the analyst's last word, or the true answer if nobody decided.
+
+    A payment that is still under review counts as not decided.
+    """
+    decided = payments["fraud_status"].isin(["FRAUD", "NOT_FRAUD"])
+    return payments["is_fraud"].where(~decided, payments["fraud_status"] == "FRAUD").astype(bool), decided
+
+
 def split_by_time(payments, train=0.6, check=0.2):
     """Train on the oldest payments, choose the limits on the next, test on the newest."""
     when = payments["transaction_timestamp"]

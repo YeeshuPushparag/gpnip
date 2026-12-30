@@ -7,6 +7,7 @@
 # MAGIC # Fraud model: training
 # MAGIC Trains on the oldest payments, chooses the limits on the next ones and tests on the newest.
 # MAGIC The new model becomes the champion only if it beats the present one on the same test payments.
+# MAGIC It learns from the decisions of the analysts (the app `gpnip-analyst`). The test always uses the true answers.
 
 # COMMAND ----------
 
@@ -21,7 +22,7 @@ from mlflow.models import infer_signature
 sys.path.append(os.path.abspath("../../src"))
 from lakehouse.fraud import (
     CHAMPION, FEATURES, MODEL, SETTINGS,
-    choose_limits, is_better, measure, new_model, prepare, scores, split_by_time,
+    answers, choose_limits, is_better, measure, new_model, prepare, scores, split_by_time,
 )
 
 # COMMAND ----------
@@ -33,27 +34,39 @@ client = mlflow.MlflowClient()
 
 # COMMAND ----------
 
+# Before the first use of the app, or after 10_start_again, there are no decisions.
+if spark.catalog.tableExists("gpnip.review.fraud_decisions"):
+    decisions = spark.table("gpnip.review.fraud_status").select("transaction_id", "fraud_status")
+else:
+    decisions = spark.createDataFrame([], "transaction_id STRING, fraud_status STRING")
+
+decisions.createOrReplaceTempView("decisions")
+
 payments = prepare(spark.sql("""
-    SELECT f.*, l.is_fraud, p.fraud_score IS NOT NULL AS flagged_by_rules
+    SELECT f.*, l.is_fraud, d.fraud_status, p.fraud_score IS NOT NULL AS flagged_by_rules
     FROM gpnip.ml.payment_features AS f
     JOIN gpnip.ml.fraud_labels     AS l ON f.transaction_id = l.transaction_id
     JOIN gpnip.silver.payments     AS p ON f.transaction_id = p.transaction_id
+    LEFT JOIN decisions            AS d ON f.transaction_id = d.transaction_id
 """).toPandas())
+payments["answer"], payments["decided"] = answers(payments)
 
 train, check, test, learned_until = split_by_time(payments)
 
 for name, part in {"train": train, "check": check, "test": test}.items():
     print(f"{name:6} {len(part):9,} payments   {part['is_fraud'].sum():6,} frauds   "
+          f"{part['decided'].sum():5,} decided by a person   "
           f"{part['transaction_timestamp'].min():%d %b} to {part['transaction_timestamp'].max():%d %b}")
 
 # COMMAND ----------
 
 with mlflow.start_run(run_name="gradient_boosting") as run:
-    model = new_model().fit(train[FEATURES], train["is_fraud"])
+    model = new_model().fit(train[FEATURES], train["answer"])
 
     # The limits come from the check part, never from the test part.
-    block, challenge = choose_limits(check["is_fraud"], scores(model, check))
+    block, challenge = choose_limits(check["answer"], scores(model, check))
     results = measure(test["is_fraud"], scores(model, test), block, challenge)
+    results["decisions_used"] = int(train["decided"].sum() + check["decided"].sum())
 
     rules = test["flagged_by_rules"]
     results["rules_precision"] = float(test["is_fraud"][rules].mean())

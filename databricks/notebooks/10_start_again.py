@@ -37,8 +37,12 @@ EMPTY = [
     "gpnip.gold.fact_payments", "gpnip.gold.payment_risk",
 ]
 
-# Copies of the customers, made again by their notebooks 03_customer_changes and 05_security.
-DROP = ["gpnip.bronze.customer_changes", "gpnip.security.customer_contacts", "gpnip.security.tag_rule_test"]
+# Made again by their notebooks 03_customer_changes, 05_security and 11_analyst_app. A decision about a
+# payment that is gone means nothing, and its table cannot be emptied: it only takes new rows.
+DROP = [
+    "gpnip.bronze.customer_changes", "gpnip.security.customer_contacts", "gpnip.security.tag_rule_test",
+    "gpnip.review.fraud_decisions",
+]
 
 CHECKPOINTS = ["/Volumes/gpnip/bronze/checkpoints", "/Volumes/gpnip/silver/checkpoints"]
 

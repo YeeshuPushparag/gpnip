@@ -169,6 +169,21 @@ resources:
           notebook_task:
             notebook_path: ../notebooks/fraud/03_train.py
 
+    # The table for the analysts' decisions and the rights of their app. Jenkins runs it before it starts the app.
+    gpnip_app_rights:
+      name: gpnip_app_rights
+      max_concurrent_runs: 1
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      parameters:
+        - name: app
+          default: ${resources.apps.gpnip_analyst.name}
+      tasks:
+        - task_key: rights
+          notebook_task:
+            notebook_path: ../notebooks/11_analyst_app.py
+
     # Keeps the live pipeline on. Paused: resume it only while live data is sent,
     # because it uses compute all the time. A deployment pauses it again.
     gpnip_live_stream:

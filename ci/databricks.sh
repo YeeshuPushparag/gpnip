@@ -4,6 +4,7 @@
 #   bash ci/databricks.sh bind     once: take over the pipeline and jobs that exist already
 #   bash ci/databricks.sh deploy   deploy the saved plan, or make one first
 #   bash ci/databricks.sh live-on  switch the live stream on; live-off switches it off
+#   bash ci/databricks.sh app-on   start the analyst's app with the deployed code; app-off stops it
 #
 # Needs DATABRICKS_HOST and DATABRICKS_TOKEN (Jenkins credentials). Everything else is
 # looked up: the bucket from the AWS account, the Kafka addresses from the running cluster,
@@ -141,7 +142,7 @@ bind() {
 }
 
 case "${1:-}" in
-plan | bind | deploy | live-on | live-off) install_cli ;;
+plan | bind | deploy | live-on | live-off | app-on | app-off) install_cli ;;
 esac
 
 case "${1:-}" in
@@ -179,8 +180,17 @@ live-on)
 live-off)
     live PAUSED
     ;;
+app-on)
+    look_up_values
+    # Both wait for the end. Without its rights the app would show only errors.
+    databricks bundle run gpnip_app_rights
+    databricks bundle run gpnip_analyst
+    ;;
+app-off)
+    databricks apps stop gpnip-analyst
+    ;;
 *)
-    echo "usage: bash ci/databricks.sh plan|bind|deploy|live-on|live-off" >&2
+    echo "usage: bash ci/databricks.sh plan|bind|deploy|live-on|live-off|app-on|app-off" >&2
     exit 2
     ;;
 esac

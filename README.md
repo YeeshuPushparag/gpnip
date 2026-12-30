@@ -1,153 +1,107 @@
-# GPNIP — Global Payment Network & Intelligence Platform
+# GPNIP: Global Payment Network & Intelligence Platform
 
-GPNIP is a synthetic global payment-network simulator and the source system for a
-Databricks Lakehouse project. It generates payment lifecycle events (authorization,
-capture, clearing, settlement, and later refunds, disputes and fraud signals) that will
-be streamed through Amazon MSK and processed into Bronze, Silver and Gold Delta tables.
+A card payment network in miniature, from the moment somebody pays until a fraud analyst decides. A simulator plays the
+customers, shops and banks. AWS moves the payments, Databricks turns them into checked tables, finds fraud and shows the
+results.
 
-All data is synthetic. No real card numbers, PINs, CVVs or personal data are generated
-or stored.
+**All data is simulated.** No real person or card is in it. The benefit: the true answers are known, so every count and
+every fraud decision can be checked.
 
-## Current status
-
-| Area | Status |
+| | |
 |---|---|
-| Entity generators (customers, cards, merchants, terminals) | Done |
-| Transaction generator | Done |
-| Authorization, capture, clearing, settlement engines | Done (multi-capture supported) |
-| Lifecycle validation and reconciliation | Done |
-| Refunds (own transaction, partial and multiple, failures) | Done |
-| Reversals (own transaction, partial and multiple, capture-aware) | Done |
-| Disputes and chargebacks (state machine, refund-aware, in-flight cases) | Done |
-| Fraud scenarios and ground-truth labels | Done |
-| Fraud detection (rule-based scoring, signals, evaluation) | Done |
-| Risk-based authentication (OTP / 3-D Secure simulation) | Done (engine, events and authorization integration) |
-| Simulation driver (end-to-end run, JSONL dataset, reusable world) | Done |
-| AWS foundation (Terraform), Jenkins CI, S3 delivery | Done |
-| Kafka: MSK cluster (Terraform, manual Jenkins job), producer and check, server commands | Done |
-| Airflow on Amazon MWAA (Terraform, manual Jenkins job), one workflow from the generator to Gold | Done |
-| Databricks: Bronze, Silver and Gold, live pipeline, security, monitoring | Done |
-| Databricks as a bundle in this repository, deployed by Jenkins | Done |
+| Customers, cards, shops | 1,000,000 / 1,500,000 / 100,000 |
+| Payments in the history | 2,040,889, with about 8 million events |
+| Live payments | 500 to 850 a minute, up to about 1 million a day |
+| From Kafka to a Databricks table | 2.1 to 2.4 seconds on average (802,685 events in 13.4 minutes) |
+| First nightly job, with the complete history | 6 min 14 s, all 18 checks passed |
+| Automatic tests | more than 1,350 |
 
-## Repository layout
+## How it works
 
-```text
-simulation/    payment simulator (entities, engines, lifecycle, reconciliation)
-producers/     sends a batch from S3 to Kafka, and checks that it arrived
-schemas/       canonical event contract (JSON Schema) and examples
-databricks/    notebooks, live pipeline and jobs, as a Databricks bundle
-docs/          data dictionary and design decisions
-tests/         contract and integration tests
+```mermaid
+flowchart LR
+    SIM["Simulator<br/>pools of payments<br/>without a time"] --> GW["Gateway<br/>stamps the present time,<br/>sends them second by second"]
+    GW -->|at once| K["Kafka<br/>(Amazon MSK)"]
+    GW -->|full record| S3[("Amazon S3")]
+    BANK["Daily file<br/>settlements, refunds,<br/>disputes"] --> S3
+    K --> LIVE["Live pipeline<br/>fraud rules with state"]
+    S3 --> NIGHT["Nightly job<br/>Bronze, Silver, Gold"]
+    NIGHT --> ML["Fraud model<br/>OK, CHALLENGE, BLOCK"]
+    LIVE --> APP["Analyst's app<br/>watch, investigate, decide"]
+    ML --> APP
+    NIGHT --> DASH["Dashboards"]
+    APP -->|decisions| ML
 ```
 
-## Generating a dataset
+1. **A payment happens.** The gateway picks a case from the pool, gives it the present time and sends it. An attack keeps
+   its rhythm: five payments, 20 seconds apart.
+2. **Live.** The approval is in Databricks seconds later. Rules with a memory for each card raise an alarm while an attack
+   is still going on.
+3. **Days later.** Settlements, refunds and disputes arrive as a daily file, as from a real bank.
+4. **At night.** One job reads everything new from S3, brings each changed payment up to date, checks the result, scores
+   every new payment with the fraud model and refreshes the dashboards. It needs neither Kafka nor Airflow.
+5. **A person decides.** In the app, an analyst sees the whole story of a payment, card or customer and decides: fraud or
+   not. The model learns from these decisions every month.
 
-```bash
-# one batch
-python -m simulation.run --transactions 5000 --seed 42 --out data
+## What is interesting here
 
-# several consecutive batches (90 days each), faster schema checking
-python -m simulation.run --transactions 100000 --batches 5 \
-    --schema-check sample --out data
-```
+- **Nothing is lost or counted twice.** The gateway survives a crash in the middle of sending; every load can be repeated.
+  The result is proven by counting, not assumed.
+- **Incremental, and proven right.** The nightly job touches only what changed. It was compared with a complete
+  calculation of 2.1 million payments: 0 differences.
+- **Late and broken data.** A broken event waits in a dead-letter table with its reason and can be repaired and replayed.
+- **An honest fraud model.** It is tested only on payments newer than all it learned from. A new model replaces the old one
+  only if it is better on the same payments.
+- **An audit trail.** A decision can be added but never changed; Delta Lake itself refuses.
+- **Privacy.** Names and contacts are masked, filtered by country and tagged. One notebook deletes a person everywhere.
+- **Everything is code.** Terraform builds AWS, a Databricks bundle holds the jobs, pipeline, dashboards and app, and
+  Jenkins tests every push and deploys it. No AWS key is stored anywhere.
 
-The first run creates the world (customers, cards, merchants, terminals) in
-`data/world/`; later runs reuse it and add batches of new transactions. Output
-mirrors the S3 layout of the platform specification:
+## Built with
 
-```text
-data/historical/<domain>/batch-001.jsonl   transactions, authorizations, clearing,
-                                           settlements, refunds, disputes, fraud-signals
-data/labels/batch-001.jsonl                ground-truth labels, kept apart from events
-data/runs/batch-001.json                   summary and file checksums (written last)
-```
+| Part | Tools |
+|---|---|
+| Simulator and gateway | Python, Docker, SQLite |
+| Transport | Apache Kafka (Amazon MSK), Amazon S3 |
+| Lakehouse | Databricks: Delta Lake, Auto Loader, Structured Streaming, Lakeflow pipelines and jobs, Unity Catalog |
+| Fraud | stateful Spark streaming, scikit-learn, MLflow |
+| Results | AI/BI dashboards, a Databricks App with Streamlit |
+| Orchestration | Apache Airflow (Amazon MWAA) for the sending side, Databricks jobs for the rest |
+| Infrastructure | Terraform, Jenkins, Amazon ECR, IAM roles |
 
-A run is validated before anything is written, the same settings always give
-identical files, and a batch is never overwritten. `--schema-check sample`
-checks a sample of events against the JSON Schema (lifecycle, reconciliation and
-linkage checks always cover every event), which makes very large runs
-practical. Output folders are git-ignored. See
-`docs/decisions/0011-domain-layout-and-scale.md` and
-`docs/data-dictionary/dataset-files.md`.
+## Find your way
 
-## Uploading to S3
+| Folder | Content |
+|---|---|
+| [`simulation/`](simulation) | the simulator: customers, payments, fraud patterns, the pool |
+| [`producers/`](producers) | the gateway, the daily file, the programs for Kafka |
+| [`databricks/`](databricks/README.md) | notebooks, live pipeline, jobs, dashboards and the app |
+| [`airflow/dags/`](airflow/dags) | the workflows of the sending side |
+| [`terraform/`](terraform/README.md) | everything in AWS |
+| [`ci/`](ci/README.md), [`jenkins/`](jenkins/README.md) | tests, image, deployment, and the jobs started by hand |
+| [`docs/decisions/`](docs/decisions) | why it is built this way: one page for each decision |
+| [`docs/data-dictionary/`](docs/data-dictionary) | events, files, the life of a payment |
+| [`docs/operations/`](docs/operations) | how to run it: start again with new data, use the simulator by hand |
 
-```bash
-# one-time AWS setup: see terraform/README.md
-cd terraform && terraform apply
-cd .. && python -m simulation.upload --bucket gpnip-data-<account id> --profile gpnip --out data
-```
+## Try it on your computer
 
-Only complete batches are uploaded, every file is checked against the checksum
-in its run summary first, and an object already in S3 is skipped, so the command
-is safe to repeat. Different content under an existing key is an error: batches
-are never overwritten. Use `--dry-run` to preview. See `terraform/README.md` and
-`docs/decisions/0012-s3-upload-and-aws-foundation.md`.
-
-## Publishing to Kafka
-
-On the generator server, inside the VPC (the brokers are private), these are
-`sudo gpnip-publish --batch 3 --rate 200` and `sudo gpnip-check --batch 3`. They run:
-
-```bash
-python -m producers.publish --bucket gpnip-data-<account id> --batch 3 --rate 200
-python -m producers.check   --bucket gpnip-data-<account id> --batch 3
-```
-
-`publish` sends a batch from S3 oldest event first, one topic per domain
-(`payment.<domain>`), keyed by `transaction_id`, and succeeds only if Kafka confirmed
-every event. `check` reads the topics back and compares them with S3. Fraud labels are
-never sent. See `docs/decisions/0024-kafka-producer.md` and
-`docs/data-dictionary/kafka-messages.md`.
-
-## Docker
-
-The generator runs in a container on the generator server. The image holds the
-simulator, the uploader and the Kafka producer (`requirements/generator.txt`); no
-credentials, data or tests.
-
-```powershell
-docker build -t gpnip-generator .
-docker run --rm -v "${PWD}/data:/data" gpnip-generator simulation.run --transactions 5000 --out /data
-```
-
-The entrypoint is `python -m`, so the first argument is the module
-(`simulation.run`, `simulation.upload`, `producers.publish`, ...). On an EC2 server the uploader uses the
-server's IAM role, so no keys are needed. Requirements are split per image under
-`requirements/` (`generator.txt`, `dev.txt`; an Airflow file follows with that
-phase). See `docs/decisions/0014-generator-container.md`.
-
-## Running the tests
+The simulator and the tests need only Python 3.12:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
-pytest
+pip install -r requirements/dev.txt
+python -m simulation.run --transactions 5000 --out data
+python -m pytest
 ```
 
-## Design principles
+Tests for Spark, the fraud model and the app are skipped until `requirements/spark.txt` (needs Java), `requirements/ml.txt`
+and `databricks/app/requirements.txt` are installed too.
 
-- Deterministic, seeded generation so tests are reproducible.
-- One canonical event envelope (`event_id`, `transaction_id`, `correlation_id`,
-  `event_type`, `event_timestamp`, `event_sequence`, `schema_version`, `source_system`).
-- Monetary values are decimal strings or integer minor units, never floats.
-- Separate engines for each responsibility (authorization, capture, clearing, settlement).
+## Limits
 
-See `docs/data-dictionary/` for entity relationships, the event schema and the
-transaction lifecycle.
-
-
-## CI pipeline
-
-Jenkins (`https://gpnip-jenkins.pushparag.online`) builds every push to GitHub
-using the `Jenkinsfile`:
-
-1. **Test**: the full test suite, in a clean Python container.
-2. **Build image**: builds the generator image and runs a small simulation in it.
-3. **Push image** (`main` only): pushes to the ECR repository `gpnip-generator`.
-
-The image tag is `src-` plus a hash of the files that go into the image, so a
-commit that changes only a README or a test pushes nothing new. The scripts are
-in `ci/`; see `ci/README.md` and `docs/decisions/0017-jenkins-pipeline.md` and
-`0018-image-tag-from-content.md`.
+- The frauds are simulated and follow clear patterns. Real fraud is harder.
+- It runs in the free edition of Databricks, so the live part is switched on for a few hours at a time. The gateway and the
+  workflows are made to run all day.
+- Fraud is found shortly after a payment. Approving or refusing it takes milliseconds, and in real life that happens inside
+  the bank.

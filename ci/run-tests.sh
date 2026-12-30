@@ -11,5 +11,5 @@ docker run --rm \
     -e PYTHONDONTWRITEBYTECODE=1 \
     -v "$PWD":/src -w /src \
     python:3.12-slim \
-    bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git default-jre-headless >/dev/null && pip install -q -r requirements/dev.txt -r requirements/spark.txt -r requirements/ml.txt && python -m pytest -q -p no:cacheprovider; rc=$?; chown -R "$0" /src; exit $rc' \
+    bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git default-jre-headless >/dev/null && pip install -q -r requirements/dev.txt -r requirements/spark.txt -r requirements/ml.txt -r databricks/app/requirements.txt && python -m pytest -q -p no:cacheprovider; rc=$?; chown -R "$0" /src; exit $rc' \
     "$(id -u):$(id -g)"

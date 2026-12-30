@@ -16,7 +16,7 @@ import pandas as pd  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "databricks" / "src"))
 from lakehouse.fraud import (  # noqa: E402
-    FEATURES, NUMBERS, SETTINGS, choose_limits, is_better, measure, new_model, prepare, scores, split_by_time,
+    FEATURES, NUMBERS, SETTINGS, answers, choose_limits, is_better, measure, new_model, prepare, scores, split_by_time,
 )
 
 NOTEBOOK = (ROOT / "databricks" / "notebooks" / "fraud" / "02_features.py").read_text(encoding="utf-8")
@@ -53,6 +53,22 @@ def test_the_model_learns_and_meets_an_unknown_category():
     found = scores(model, test.assign(merchant_category="NEVER_SEEN"))
 
     assert ((found >= 0.5) == test["is_fraud"]).mean() > 0.95
+
+
+def test_the_model_learns_the_analysts_last_word():
+    table = pd.DataFrame({
+        "is_fraud": [True, True, False, False, True],
+        "fraud_status": [None, "NOT_FRAUD", "FRAUD", "UNDER_REVIEW", "UNDER_REVIEW"],
+    })
+    answer, decided = answers(table)
+    assert list(answer) == [True, False, True, False, True] and list(decided) == [False, True, True, False, False]
+
+
+def test_the_training_uses_decisions_and_the_test_the_true_answers():
+    text = (ROOT / "databricks" / "notebooks" / "fraud" / "03_train.py").read_text(encoding="utf-8")
+    assert 'fit(train[FEATURES], train["answer"])' in text and 'choose_limits(check["answer"]' in text
+    assert text.count('measure(\n        test["is_fraud"]') + text.count('measure(test["is_fraud"]') == 2
+    assert 'test["answer"]' not in text
 
 
 def test_the_same_payments_always_give_the_same_model():

@@ -12,7 +12,7 @@ the steps before them are green. The live stream has to be off.
 | 5 | Databricks, `10_start_again` | Run all: it lists the tables and changes nothing. Then write the sentence into the box and run all again | every line says `done` |
 | 6 | generator server | the command below | 20 batches uploaded |
 | 7 | Databricks | run `gpnip_lakehouse` | all tasks green |
-| 8 | Databricks | run `bronze/03_customer_changes`; open the pipeline `gpnip_live` and choose **Full refresh all**; run `05_security` | all green |
+| 8 | Databricks | run `bronze/03_customer_changes`; open the pipeline `gpnip_live` and choose **Full refresh all**; run `05_security`; in Jenkins, `gpnip-databricks` with `app-on` | all green |
 | 9 | Databricks | run `gpnip_train_fraud_model`, then `gpnip_lakehouse` once more, which scores the payments with the new model | all green |
 | 10 | Jenkins, `gpnip-airflow` | `apply`; then switch on `gpnip_fill_pool` and `gpnip_daily_files` in Airflow | a pool is in S3 |
 | 11 | Airflow | `gpnip_live_start`, and `gpnip_live_stop` at the end | payments in `09_live_view` |

@@ -1,0 +1,16 @@
+resources:
+  apps:
+    # The analyst's app. A deployment does not start it: the Jenkins job gpnip-databricks does, with
+    # ACTION = app-on. The Free Edition stops it by itself after 24 hours.
+    gpnip_analyst:
+      name: gpnip-analyst
+      description: Watch payments live, investigate them and decide what is fraud
+      source_code_path: ../app
+      lifecycle:
+        started: false
+      resources:
+        # app/app.yaml finds the warehouse under this name. What the app may read is in notebook 11_analyst_app.
+        - name: sql-warehouse
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
