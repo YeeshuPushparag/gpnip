@@ -176,9 +176,9 @@ def test_a_backfill_ends_with_the_daily_job():
     assert after(lakehouse) == {"backfill"}
 
 
-def test_the_monthly_training_is_deployed_switched_off():
+def test_the_monthly_training_is_switched_on():
     schedule = JOBS["gpnip_train_fraud_model"]["schedule"]
-    assert (schedule["quartz_cron_expression"], schedule["pause_status"]) == ("0 0 3 1 * ?", "PAUSED")
+    assert (schedule["quartz_cron_expression"], schedule["pause_status"]) == ("0 0 3 1 * ?", "UNPAUSED")
 
 
 def test_a_replay_ends_with_the_daily_job():

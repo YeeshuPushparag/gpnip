@@ -20,7 +20,7 @@ Everything that runs in Databricks, as a bundle (Declarative Automation Bundles)
 | `gpnip_lakehouse` | every night at 02:00 Indian time | new files from S3 to Bronze, Silver, Gold, a fraud score for every new payment, then the checks and a refresh of the dashboards |
 | `gpnip_backfill` | by hand, with `batch` (`2` or `1-9`) | events of old batches from S3 once more, then the daily job |
 | `gpnip_replay` | by hand, when broken events wait | repairs them, then the daily job |
-| `gpnip_train_fraud_model` | by hand, when a new model is wanted; its monthly schedule is paused | loads the labels, trains, and changes the champion only for a better model |
+| `gpnip_train_fraud_model` | on the 1st of every month at 03:00, or by hand | loads the labels, trains, and changes the champion only for a better model |
 | `gpnip_live_stream` | switched on and off by the Airflow workflows `gpnip_live_start` and `gpnip_live_stop`, or in Jenkins | keeps the live pipeline on |
 
 These notebooks belong to no job and are run by hand: `01_setup`, `bronze/03_customer_changes`,
