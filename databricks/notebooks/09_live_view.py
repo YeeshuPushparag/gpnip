@@ -65,6 +65,9 @@ while time.monotonic() < END:
 
         display(figure)
         plt.close(figure)
-        display(alarms.head(10))
+
+        # Databricks cannot show an empty table: the first alarm needs some minutes.
+        if not alarms.empty:
+            display(alarms.head(10))
 
     time.sleep(PAUSE_SECONDS)

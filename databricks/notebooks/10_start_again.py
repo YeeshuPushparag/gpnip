@@ -67,3 +67,8 @@ for place in CHECKPOINTS:
         dbutils.fs.rm(item.path, True)
 
     print("done", place)
+
+# COMMAND ----------
+
+# A notebook keeps what was typed. Without this, the next run would empty everything again.
+dbutils.widgets.remove("confirm")

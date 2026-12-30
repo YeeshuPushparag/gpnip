@@ -17,7 +17,7 @@ Everything that runs in Databricks, as a bundle (Declarative Automation Bundles)
 
 | Job | Starts | Does |
 |---|---|---|
-| `gpnip_lakehouse` | every night at 02:00 Indian time | new files from S3 to Bronze, Silver, Gold, a fraud score for every new payment, then the checks |
+| `gpnip_lakehouse` | every night at 02:00 Indian time | new files from S3 to Bronze, Silver, Gold, a fraud score for every new payment, then the checks and a refresh of the dashboards |
 | `gpnip_backfill` | by hand, with `batch` (`2` or `1-9`) | events of old batches from S3 once more, then the daily job |
 | `gpnip_replay` | by hand, when broken events wait | repairs them, then the daily job |
 | `gpnip_train_fraud_model` | by hand, when a new model is wanted; its monthly schedule is paused | loads the labels, trains, and changes the champion only for a better model |

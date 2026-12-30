@@ -82,6 +82,26 @@ resources:
             notebook_path: ../notebooks/03_checks.py
             base_parameters:
               job_start: "{{job.start_time.iso_datetime}}"
+        # The dashboards show saved results. After the checks they are asked again, so everybody
+        # sees the new numbers in the morning without a click.
+        - task_key: show_payments
+          depends_on:
+            - task_key: checks
+          dashboard_task:
+            dashboard_id: ${resources.dashboards.gpnip_payments.id}
+            warehouse_id: ${var.warehouse_id}
+        - task_key: show_fraud
+          depends_on:
+            - task_key: checks
+          dashboard_task:
+            dashboard_id: ${resources.dashboards.gpnip_fraud.id}
+            warehouse_id: ${var.warehouse_id}
+        - task_key: show_operations
+          depends_on:
+            - task_key: checks
+          dashboard_task:
+            dashboard_id: ${resources.dashboards.gpnip_operations.id}
+            warehouse_id: ${var.warehouse_id}
 
     # Events of old batches from S3 once more; then the whole daily job.
     gpnip_backfill:

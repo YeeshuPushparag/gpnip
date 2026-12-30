@@ -232,7 +232,7 @@
       "name": "live",
       "displayName": "Live show by minute",
       "queryLines": [
-        "SELECT minute, events, average_delay_seconds, approved_usd\n",
+        "SELECT from_utc_timestamp(minute, 'Asia/Kolkata') AS minute, events, average_delay_seconds, approved_usd\n",
         "FROM gpnip.realtime.payments_per_minute\n",
         "WHERE minute > (SELECT max(minute) FROM gpnip.realtime.payments_per_minute) - INTERVAL 2 HOURS"
       ]
@@ -241,7 +241,7 @@
       "name": "live_payments",
       "displayName": "Live payments by minute",
       "queryLines": [
-        "SELECT minute, stack(2, 'Approved', approved, 'Declined', declined) AS (result, payments)\n",
+        "SELECT from_utc_timestamp(minute, 'Asia/Kolkata') AS minute, stack(2, 'Approved', approved, 'Declined', declined) AS (result, payments)\n",
         "FROM gpnip.realtime.payments_per_minute\n",
         "WHERE minute > (SELECT max(minute) FROM gpnip.realtime.payments_per_minute) - INTERVAL 2 HOURS"
       ]
@@ -1076,7 +1076,7 @@
             "name": "live_subtitle",
             "multilineTextboxSpec": {
               "lines": [
-                "The last two hours with live events, one bar for each minute, as of the last refresh. For a picture that moves by itself, open the notebook 09_live_view."
+                "The last two hours with live events, one bar for each minute in Indian time, as of the last refresh. For a picture that moves by itself, open the notebook 09_live_view."
               ]
             }
           },

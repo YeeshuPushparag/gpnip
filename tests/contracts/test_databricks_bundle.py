@@ -3,6 +3,7 @@ import ast
 import re
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -30,6 +31,8 @@ CONFIG = load("databricks.yml")
 JOBS = load("resources/jobs.yml")["resources"]["jobs"]
 PIPELINE = load("resources/pipeline.yml")["resources"]["pipelines"]["gpnip_live"]
 LAKEHOUSE = {task["task_key"]: task for task in JOBS["gpnip_lakehouse"]["tasks"]}
+# Its notebooks; the other tasks refresh the dashboards.
+STEPS = {name: task["notebook_task"]["notebook_path"] for name, task in LAKEHOUSE.items() if "notebook_task" in task}
 
 
 def after(task):
@@ -67,6 +70,9 @@ def test_the_daily_job_runs_in_the_right_order():
         "fraud_features": {"silver_transactions"},
         "fraud_scores": {"fraud_features"},
         "checks": {"gold_results", "fraud_scores"},
+        "show_payments": {"checks"},
+        "show_fraud": {"checks"},
+        "show_operations": {"checks"},
     }
 
 
@@ -79,9 +85,15 @@ def test_the_daily_job_runs_every_night_after_the_daily_files():
     assert 'CronTriggerTimetable("0 1 * * *", timezone=ZONE)' in files and 'ZONE = "Asia/Kolkata"' in files
 
 
+def test_every_dashboard_is_refreshed_after_the_daily_job():
+    dashboards = load("resources/dashboards.yml")["resources"]["dashboards"]
+    refreshed = {t["dashboard_task"]["dashboard_id"] for t in LAKEHOUSE.values() if "dashboard_task" in t}
+    assert refreshed == {f"${{resources.dashboards.{name}.id}}" for name in dashboards}
+
+
 def test_the_daily_job_needs_no_kafka():
-    for name, task in LAKEHOUSE.items():
-        text = read(BUNDLE / "resources" / task["notebook_task"]["notebook_path"])
+    for name, path in STEPS.items():
+        text = read(BUNDLE / "resources" / path)
         assert 'format("kafka")' not in text and "kafka_brokers" not in text, name
 
 
@@ -110,6 +122,31 @@ def test_starting_again_empties_every_table_that_keeps_payments():
     assert {t for t in kept if not t.startswith("gpnip.monitoring.")} <= {*names["EMPTY"], *names["DROP"]}
     assert text.index("if not confirmed") < text.index("TRUNCATE TABLE") < text.index("dbutils.fs.rm")
     assert not any("10_start_again" in read(p) for p in (BUNDLE / "resources").glob("*.yml"))
+
+
+@pytest.mark.parametrize("name, box", [("07_delete_customer", "customer_id"), ("10_start_again", "confirm")])
+def test_a_notebook_that_deletes_forgets_what_was_typed(name, box):
+    # Databricks cannot remove a box in the cell that makes it.
+    assert cells(BUNDLE / "notebooks" / f"{name}.py")[-1].endswith(f'dbutils.widgets.remove("{box}")')
+
+
+@pytest.mark.parametrize("alarms, tables_shown", [(0, 0), (3, 1)])
+def test_the_live_view_goes_on_without_an_alarm(alarms, tables_shown):
+    loop = next(c for c in cells(BUNDLE / "notebooks" / "09_live_view.py") if c.startswith("while "))
+    events, found, display = MagicMock(empty=False), MagicMock(empty=alarms == 0), MagicMock()
+    events.__getitem__.return_value.sum.return_value = 700
+    events.__getitem__.return_value.iloc.__getitem__.return_value = 2.5
+    found.__len__.return_value = alarms
+    spark, plt = MagicMock(), MagicMock()
+    spark.sql.side_effect = lambda query: MagicMock(toPandas=lambda: events if query == "QUERY" else found)
+    plt.subplots.return_value = (MagicMock(), (MagicMock(), MagicMock()))
+    clock = MagicMock(monotonic=MagicMock(side_effect=[0, 1, 2]))
+
+    exec(loop, {"time": clock, "END": 2, "PAUSE_SECONDS": 5, "QUERY": "QUERY", "ALARMS": "ALARMS",
+                "spark": spark, "plt": plt, "display": display, "clear_output": MagicMock()})
+
+    assert plt.subplots.call_count == 2, "it draws again after the first picture"
+    assert found.head.call_count == 2 * tables_shown
 
 
 def test_every_stream_has_a_checkpoint_of_its_own():
@@ -185,8 +222,7 @@ def test_a_job_sends_every_parameter_its_notebooks_read(job):
 
 
 def test_the_daily_job_never_trains_and_never_reads_the_answers():
-    for name, task in LAKEHOUSE.items():
-        path = task["notebook_task"]["notebook_path"]
+    for name, path in STEPS.items():
         assert not path.endswith(("01_labels.py", "03_train.py")), name
         assert "fraud_labels" not in read(BUNDLE / "resources" / path), name
 

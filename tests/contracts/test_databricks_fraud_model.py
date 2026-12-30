@@ -16,7 +16,7 @@ import pandas as pd  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "databricks" / "src"))
 from lakehouse.fraud import (  # noqa: E402
-    FEATURES, NUMBERS, choose_limits, is_better, measure, new_model, prepare, scores, split_by_time,
+    FEATURES, NUMBERS, SETTINGS, choose_limits, is_better, measure, new_model, prepare, scores, split_by_time,
 )
 
 NOTEBOOK = (ROOT / "databricks" / "notebooks" / "fraud" / "02_features.py").read_text(encoding="utf-8")
@@ -53,6 +53,12 @@ def test_the_model_learns_and_meets_an_unknown_category():
     found = scores(model, test.assign(merchant_category="NEVER_SEEN"))
 
     assert ((found >= 0.5) == test["is_fraud"]).mean() > 0.95
+
+
+def test_the_same_payments_always_give_the_same_model():
+    train, _, test, _ = split_by_time(payments(20000))
+    one, two = (new_model(SETTINGS | {"random_state": seed}).fit(train[FEATURES], train["is_fraud"]) for seed in (1, 2))
+    assert (scores(one, test) == scores(two, test)).all()
 
 
 def test_the_model_sees_only_its_features():

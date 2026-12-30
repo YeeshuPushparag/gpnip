@@ -53,3 +53,8 @@ if problems:
 # MAGIC SELECT 'one hour ago', count(*)
 # MAGIC FROM gpnip.silver.customers TIMESTAMP AS OF current_timestamp() - INTERVAL 1 HOUR
 # MAGIC WHERE customer_id = :customer_id;
+
+# COMMAND ----------
+
+# A notebook keeps what was typed. Without this, the next run would delete the same customer again.
+dbutils.widgets.remove("customer_id")
