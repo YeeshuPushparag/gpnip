@@ -80,30 +80,61 @@ def run_on_generator(ssm, instance: str, command: str, timeout: int = 3600, slee
     raise RuntimeError(f"'{command}' gave no result in time")
 
 
-def next_batch(s3, bucket: str) -> int:
-    """One more than the highest batch in S3. A batch is never overwritten."""
-    numbers = [0]
+def stop_generator(ec2, ssm, instance: str, sleep=time.sleep) -> bool:
+    """Switch the server off, unless the gateway is on. Returns whether it did."""
+    live = run_on_generator(ssm, instance, "docker ps --quiet --filter name=gpnip-live", sleep=sleep)
 
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix="runs/"):
+    if live.strip():
+        print("the server stays on: it sends live payments (the workflow gpnip_live_stop ends that)")
+        return False
+
+    ec2.stop_instances(InstanceIds=[instance])
+    return True
+
+
+def wait_for_live_payments(ssm, instance: str, timeout: float = 420, sleep=time.sleep) -> None:
+    """Wait until the first minute with live payments is over."""
+    waited = 0
+
+    while waited < timeout:
+        sleep(30)
+        waited += 30
+
+        if re.search(r" [1-9]\d* events sent$", run_on_generator(ssm, instance, "gpnip-live status", sleep=sleep), re.M):
+            return
+
+    raise RuntimeError("no live payments were sent. The reason is in the last lines above: is Kafka on, and is there a pool?")
+
+
+def waiting_pools(s3, bucket: str) -> list[int]:
+    """The pools of payments that no gateway has begun yet, the oldest first."""
+    ready, begun = set(), set()
+
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix="pool/"):
         for item in page.get("Contents", []):
-            if match := re.fullmatch(r"runs/batch-(\d+)\.json", item["Key"]):
-                numbers.append(int(match.group(1)))
+            if match := re.fullmatch(r"pool/(taken/)?pool-(\d+)\.json", item["Key"]):
+                (begun if match.group(1) else ready).add(int(match.group(2)))
 
-    return max(numbers) + 1
+    return sorted(ready - begun)
 
 
-def check_batch_in_s3(s3, bucket: str, batch: int) -> int:
-    """Every file the batch's run summary lists must be there. Returns how many."""
-    body = s3.get_object(Bucket=bucket, Key=f"runs/batch-{batch:03d}.json")["Body"].read()
-    files = json.loads(body)["files"]
-    there = set()
+def check_files(s3, bucket: str, summary: str) -> int:
+    """Every file that a summary lists must be there with its checksum. Returns how many."""
+    files = json.loads(s3.get_object(Bucket=bucket, Key=summary)["Body"].read())["files"]
 
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
-        there.update(item["Key"] for item in page.get("Contents", []) if item["Size"])
+    for key, info in files.items():
+        wanted = info["sha256"] if isinstance(info, dict) else info
 
-    missing = sorted(set(files) - there)
+        try:
+            found = s3.head_object(Bucket=bucket, Key=key)["Metadata"].get("sha256")
+        except s3.exceptions.ClientError as error:
+            if error.response["Error"]["Code"] not in ("404", "NoSuchKey"):
+                raise
 
-    if missing:
-        raise RuntimeError(f"batch {batch} is not complete in S3: {', '.join(missing)}")
+            raise RuntimeError(f"{key} is missing in S3, but {summary} lists it") from None
 
+        if found != wanted:
+            raise RuntimeError(f"{key} is not the file that {summary} lists")
+
+    print(f"{summary}: {len(files)} files are there")
     return len(files)

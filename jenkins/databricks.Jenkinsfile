@@ -7,8 +7,8 @@ pipeline {
     agent any
 
     parameters {
-        choice(name: 'ACTION', choices: ['plan', 'bind', 'deploy'],
-               description: 'plan shows what would change and changes nothing. bind is needed once: the bundle takes over the pipeline and jobs that exist already. deploy uploads the code and updates the jobs; it waits for your approval and starts nothing.')
+        choice(name: 'ACTION', choices: ['plan', 'bind', 'deploy', 'live-on', 'live-off'],
+               description: 'plan shows what would change and changes nothing. bind is needed once: the bundle takes over the pipeline and jobs that exist already. deploy uploads the code and updates the jobs; it waits for your approval and starts nothing. live-on and live-off switch the live stream.')
     }
 
     options {
@@ -34,7 +34,22 @@ pipeline {
             }
         }
 
+        stage('Live stream') {
+            when {
+                expression { params.ACTION in ['live-on', 'live-off'] }
+            }
+            steps {
+                script {
+                    currentBuild.description = params.ACTION
+                }
+                sh "bash ci/databricks.sh ${params.ACTION}"
+            }
+        }
+
         stage('Plan') {
+            when {
+                expression { !(params.ACTION in ['live-on', 'live-off']) }
+            }
             steps {
                 script {
                     // The very first build has no parameters yet, so it plans.

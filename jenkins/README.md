@@ -50,8 +50,11 @@ The actions are `plan`, `apply` and `destroy`.
 - `apply` also gives Airflow its login for Databricks, from the credentials
   `gpnip-databricks-host` and `gpnip-databricks-token`. With a new token, run `apply` again.
   `destroy` deletes the login.
-- The workflow `gpnip_new_batch` runs every night at 02:00 Indian time as long as Airflow
-  exists. Pause it in the Airflow screen if Kafka is off.
+- `gpnip_fill_pool` runs every hour and makes the next pool of payments if fewer than two are
+  waiting. `gpnip_daily_files` runs at 01:00 Indian time and delivers the settlements, refunds
+  and disputes of the day before. Both start and stop the generator server themselves.
+- The workflows `gpnip_live_start` and `gpnip_live_stop` run only by hand. They switch the live
+  payments and the live stream on and off; both go on when Airflow is destroyed.
 - To open Airflow: AWS console, Managed Apache Airflow, `gpnip-airflow`, Open Airflow UI.
 - Logs: CloudWatch, log groups `airflow-gpnip-airflow-*`. They stay after a destroy.
 
@@ -72,7 +75,8 @@ Set it up like the platform job, with the name `gpnip-generator` and the script 
 
 `databricks.Jenkinsfile` deploys the bundle in `databricks/` by hand. The `Jenkinsfile` in
 the project root does the same by itself after a push to `main` that changes something in
-`databricks/`. Both use `ci/databricks.sh`.
+`databricks/`. Both use `ci/databricks.sh`. With `live-on` and `live-off` the manual job
+switches the live stream; a deployment leaves it as it is.
 
 ## One-time setup
 

@@ -38,8 +38,9 @@ class RunConfig:
         if self.transactions <= 0:
             raise ValueError("transactions must be positive.")
 
-        if not 1 <= self.batch <= 999:
-            raise ValueError("batch must be from 1 to 999.")
+        # 1 to 1000 are ordinary batches; the payment pools count from 1001 on.
+        if not 1 <= self.batch <= 999_999:
+            raise ValueError("batch must be from 1 to 999999.")
 
         if (
             not isinstance(self.as_of, datetime)

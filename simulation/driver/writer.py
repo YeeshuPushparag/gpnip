@@ -6,6 +6,8 @@ specification, so uploading is a plain sync of ``historical/``):
     historical/<domain>/batch-NNN.jsonl   one folder per domain (see domains.py);
                                           events in time order. Empty domains
                                           get no file.
+    waiting/<date>/batch-NNN.jsonl        only for a history (``until``): events after
+                                          its end, for producers.daily
     labels/batch-NNN.jsonl                ground-truth fraud labels, kept apart
     runs/batch-NNN.json                   settings, counts, rates and a checksum
                                           per file; written last, so its
@@ -15,14 +17,19 @@ Output is deterministic: the same world and settings give the same bytes.
 """
 import hashlib
 import json
-from datetime import timedelta
+from collections import defaultdict
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from simulation.authentication.evaluation import summarize_authentication
 from simulation.driver.config import RunConfig
 from simulation.driver.domains import DOMAINS, domain_of
 from simulation.driver.validation import validate_run
 from simulation.fraud.evaluation import evaluate_detector
+
+# The days of ``waiting/`` are days of this time zone, as in producers.gateway.
+WAITING_ZONE = "Asia/Kolkata"
 
 
 def _line(record: dict) -> str:
@@ -103,12 +110,14 @@ def write_run(
     config: RunConfig,
     out_dir,
     schema_sample_rate: float = 1.0,
+    until: datetime | None = None,
 ) -> dict:
     """
     Validate and write one run. Nothing is written if validation fails.
     Returns the summary (also saved as ``runs/batch-NNN.json``).
 
     schema_sample_rate: see ``validate_run``.
+    until: the present moment of a history; later events wait for their day.
     """
     validation = validate_run(result["events"], schema_sample_rate)
 
@@ -118,10 +127,24 @@ def write_run(
     by_domain: dict[str, list[dict]] = {domain: [] for domain in DOMAINS}
     by_domain["transactions"] = result["transactions"]
 
+    waiting: dict[str, list[dict]] = defaultdict(list)
+
     for event in result["events"]:
-        by_domain[domain_of(event["event_type"])].append(event)
+        domain, due = domain_of(event["event_type"]), event["event_timestamp"]
+        moment = datetime.fromisoformat(due)
+
+        if until is None or moment <= until:
+            by_domain[domain].append(event)
+        else:
+            day = moment.astimezone(ZoneInfo(WAITING_ZONE)).date()
+            waiting[f"waiting/{day}/{name}"].append({"due": due, "domain": domain, "record": event})
 
     files = {}
+
+    for relative, records in sorted(waiting.items()):
+        path = out / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        files[relative] = {"records": len(records), "sha256": _write(path, records)}
 
     for domain in DOMAINS:
         records = by_domain[domain]

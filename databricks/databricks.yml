@@ -14,6 +14,8 @@ variables:
     description: S3 bucket with the simulator's files.
   warehouse_id:
     description: SQL warehouse that runs the queries of the dashboards.
+  live_status:
+    description: UNPAUSED if the live stream is on at the moment, PAUSED if not. A deployment keeps it.
 
 # The address of the workspace and the login come from the environment
 # (DATABRICKS_HOST, DATABRICKS_TOKEN), never from a file.

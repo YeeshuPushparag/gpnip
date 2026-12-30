@@ -31,6 +31,31 @@
       ]
     },
     {
+      "name": "trend",
+      "displayName": "Payments and 7-day average",
+      "queryLines": [
+        "WITH full_days AS (\n",
+        "  SELECT * FROM gpnip.gold.daily_summary\n",
+        "  WHERE date > (SELECT min(date) FROM gpnip.gold.daily_summary)\n",
+        "    AND date < (SELECT max(date) FROM gpnip.gold.daily_summary)\n",
+        ")\n",
+        "SELECT date, 'This day' AS line, payments FROM full_days\n",
+        "UNION ALL\n",
+        "SELECT date, '7-day average', round(avg(payments) OVER (ORDER BY date ROWS BETWEEN 6 PRECEDING AND CURRENT ROW))\n",
+        "FROM full_days\n"
+      ]
+    },
+    {
+      "name": "status",
+      "displayName": "Status of the last 7 days",
+      "queryLines": [
+        "SELECT payment_date AS date, initcap(replace(payment_status, '_', ' ')) AS status, count(*) AS payments\n",
+        "FROM gpnip.gold.fact_payments\n",
+        "WHERE payment_date > (SELECT date_sub(max(payment_date), 7) FROM gpnip.gold.fact_payments)\n",
+        "GROUP BY ALL\n"
+      ]
+    },
+    {
       "name": "money_per_day",
       "displayName": "Money per day",
       "queryLines": [
@@ -402,6 +427,156 @@
         },
         {
           "widget": {
+            "name": "status",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "status",
+                  "fields": [
+                    {
+                      "name": "date",
+                      "expression": "`date`"
+                    },
+                    {
+                      "name": "sum(payments)",
+                      "expression": "SUM(`payments`)"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "date",
+                  "displayName": "Day",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(payments)",
+                  "displayName": "Payments",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "status",
+                  "displayName": "Status",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Where are the payments of the last 7 days?",
+                "showDescription": true,
+                "description": "A payment is approved at once and settled some days later"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "trend",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "trend",
+                  "fields": [
+                    {
+                      "name": "date",
+                      "expression": "`date`"
+                    },
+                    {
+                      "name": "sum(payments)",
+                      "expression": "SUM(`payments`)"
+                    },
+                    {
+                      "name": "line",
+                      "expression": "`line`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "date",
+                  "displayName": "Day",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(payments)",
+                  "displayName": "Payments",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "line",
+                  "displayName": "Line",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Payments per day and their 7-day average",
+                "showDescription": true,
+                "description": "Without the first and the last day, which are not complete"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
             "name": "money_per_day",
             "queries": [
               {
@@ -460,7 +635,7 @@
           },
           "position": {
             "x": 0,
-            "y": 11,
+            "y": 17,
             "width": 6,
             "height": 6
           }
@@ -526,7 +701,7 @@
           },
           "position": {
             "x": 6,
-            "y": 11,
+            "y": 17,
             "width": 6,
             "height": 6
           }
@@ -599,7 +774,7 @@
           },
           "position": {
             "x": 0,
-            "y": 17,
+            "y": 23,
             "width": 6,
             "height": 6
           }
@@ -665,7 +840,7 @@
           },
           "position": {
             "x": 6,
-            "y": 17,
+            "y": 23,
             "width": 6,
             "height": 6
           }
@@ -755,7 +930,7 @@
           },
           "position": {
             "x": 0,
-            "y": 23,
+            "y": 29,
             "width": 12,
             "height": 7
           }

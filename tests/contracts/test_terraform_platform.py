@@ -8,7 +8,7 @@ from pathlib import Path
 
 import hcl2
 
-from simulation.driver.domains import EVENT_DOMAINS, topic_of
+from simulation.driver.domains import DOMAINS, topic_of
 
 TERRAFORM = Path(__file__).resolve().parents[2] / "terraform"
 PLATFORM = TERRAFORM / "platform"
@@ -60,11 +60,11 @@ SETTINGS = dict(
 )
 
 
-def test_there_is_one_topic_for_every_event_domain():
+def test_there_is_one_topic_for_every_domain():
     (settings,) = load("topics.tf")["locals"]
     domains = settings["topic_domains"]
 
-    assert sorted(domains) == sorted(EVENT_DOMAINS)
+    assert sorted(domains) == sorted(DOMAINS)
     assert [TOPIC["name"].replace("${each.key}", d) for d in domains] == [topic_of(d) for d in domains]
 
 

@@ -10,20 +10,21 @@ Everything that runs in Databricks, as a bundle (Declarative Automation Bundles)
 | `resources/dashboards.yml`, `dashboards/` | the dashboards |
 | `notebooks/` | set-up, Bronze, Silver, Gold, checks, backfill, security, monitoring, replay, fraud model |
 | `pipeline/live.py` | live events from Kafka, and the history of every customer |
+| `pipeline/fraud_rules.py` | live purchases, and an alarm while an attack is still going on |
 | `src/lakehouse/` | functions shared by the notebooks, tested in `tests/contracts` |
 
 ## Jobs
 
 | Job | Starts | Does |
 |---|---|---|
-| `gpnip_lakehouse` | by hand | files and Kafka to Bronze, Silver, Gold, a fraud score for every new payment, then the checks |
-| `gpnip_backfill` | by hand, with `batch` (`2` or `1-9`) | events from S3 to Bronze, then the daily job |
+| `gpnip_lakehouse` | every night at 02:00 Indian time | new files from S3 to Bronze, Silver, Gold, a fraud score for every new payment, then the checks |
+| `gpnip_backfill` | by hand, with `batch` (`2` or `1-9`) | events of old batches from S3 once more, then the daily job |
 | `gpnip_replay` | by hand, when broken events wait | repairs them, then the daily job |
 | `gpnip_train_fraud_model` | by hand, when a new model is wanted; its monthly schedule is paused | loads the labels, trains, and changes the champion only for a better model |
-| `gpnip_live_stream` | paused; resume it while live data is sent | keeps the live pipeline on |
+| `gpnip_live_stream` | switched on and off by the Airflow workflows `gpnip_live_start` and `gpnip_live_stop`, or in Jenkins | keeps the live pipeline on |
 
 These notebooks belong to no job and are run by hand: `01_setup`, `bronze/03_customer_changes`,
-`05_security`, `06_monitoring` and `07_delete_customer`.
+`05_security`, `06_monitoring`, `07_delete_customer`, `09_live_view` and `10_start_again`.
 
 ## Values that are not in the code
 
@@ -35,7 +36,7 @@ These notebooks belong to no job and are run by hand: `01_setup`, `bronze/03_cus
 | Workspace and login | `DATABRICKS_HOST` and `DATABRICKS_TOKEN` |
 | Key for the hash codes | the Databricks secret `gpnip/hash_key` |
 
-A notebook gets the first two from its job. To run it by hand, fill in the boxes at the top.
+A notebook gets the bucket from its job. To run it by hand, fill in the boxes at the top.
 
 ## Rules
 
@@ -45,16 +46,41 @@ A notebook gets the first two from its job. To run it by hand, fill in the boxes
 - **Functions for `foreachBatch` stay in their notebook.** They run on another machine, which
   cannot import `src/`.
 
+## Only what is new
+
+The daily job never calculates a whole table again:
+
+| Table | How it finds what is new |
+|---|---|
+| Bronze | Auto Loader remembers the files |
+| `silver.events`, `silver.transactions` | a stream of the Bronze tables, `MERGE` by id |
+| `silver.payments` | a stream of the new events and purchases; a changed payment is calculated from all its events |
+| `gold.fact_payments` | the Change Data Feed of `silver.payments` |
+| `ml.payment_features` | cards with a payment that has no clues yet, from 2 hours before it |
+
+The checkpoints are the memory of the streams. Whoever deletes a table deletes its checkpoint
+too, and those of the tables after it. The small Gold tables are calculated from the fact table.
+
+## Live
+
+1. The Airflow workflow `gpnip_live_start` starts the generator server, switches the live stream
+   on and starts new payments every minute. All of it goes on without Airflow.
+2. Without Airflow: the Jenkins job `gpnip-databricks` with `live-on`, and `sudo gpnip-live start`
+   on the generator server. The button in the workspace does not work for a job that belongs to
+   a bundle. A deployment leaves the stream as it is.
+3. The notebook `09_live_view` (**Run all**) draws the events every few seconds. The page
+   **Live** of `GPNIP Operations` shows the last two hours, as of its last refresh.
+4. To end it: the workflow `gpnip_live_stop`, or `sudo gpnip-live stop` and then `live-off`.
+
 ## Broken events
 
 A broken event never stops the job. It waits in `silver.events_quarantine`, and the live
-pipeline keeps its own in `realtime.events_broken`. To try it out:
+pipeline keeps its own in `realtime.events_broken`. What to do:
 
-1. `sudo gpnip-publish --batch N --damage 8` on the generator server breaks 8 settlements.
-2. `gpnip_lakehouse`: the check "no broken event waits for a repair" warns.
-3. `gpnip_replay` repairs what it can and runs the daily job again.
-4. `sudo gpnip-publish --batch N` sends the batch once more for the rest. `gpnip_lakehouse`
-   loads the good events, and `gpnip_replay` then settles the broken ones.
+1. The check "no broken event waits for a repair" warns.
+2. `gpnip_replay` repairs what it can and runs the daily job again.
+3. What cannot be repaired needs a good copy in a new file. `gpnip_lakehouse` loads it, and
+   `gpnip_replay` then settles the broken one.
 
 The view `monitoring.broken_events` shows the state of every broken event.
 

@@ -134,6 +134,17 @@ def run_pipeline(world: dict[str, list], config: RunConfig = RunConfig()) -> dic
 
     transactions, labels = renumber(transactions, labels, config.batch)
 
+    return complete_lifecycles(transactions, labels, config)
+
+
+def complete_lifecycles(
+    transactions: list[dict], labels: list[dict], config: RunConfig
+) -> dict:
+    """
+    Stages 2 to 7 for transactions that exist already, with their ids and
+    times. The payment pool builds its own transactions and continues here, so
+    its payments are scored, challenged and approved like any other.
+    """
     assessments = score_transactions(transactions, config.fraud)
 
     decisions, auth_events = generate_authentication(

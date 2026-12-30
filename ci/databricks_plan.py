@@ -72,6 +72,19 @@ def warehouse_id(rows):
     return min(rows, key=lambda row: (not row.get("enable_serverless_compute"), row["name"]))["id"]
 
 
+def live_status(job):
+    """Whether the live stream is on now, in Databricks' words."""
+    return job["settings"]["continuous"]["pause_status"]
+
+
+def live_settings(job, status):
+    """The complete settings of the live job, with only the switch changed."""
+    settings = job["settings"]
+    settings["continuous"]["pause_status"] = status
+
+    return {"job_id": job["job_id"], "new_settings": settings}
+
+
 def bound(answer):
     """'name id' of everything the bundle manages already."""
     return [f"{name} {item['id']}"
@@ -97,6 +110,10 @@ def main(command, *args):
         print(pipeline_id(json.load(sys.stdin)))
     elif command == "warehouse":
         print(warehouse_id(json.load(sys.stdin)))
+    elif command == "live-status":
+        print(live_status(json.load(sys.stdin)))
+    elif command == "live-settings":
+        print(json.dumps(live_settings(json.load(sys.stdin), args[0])))
     elif command == "bound":
         print("\n".join(bound(json.load(sys.stdin))))
     else:

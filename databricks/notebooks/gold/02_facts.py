@@ -1,42 +1,106 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # Gold: payments
-# MAGIC The centre of the star schema: one row per payment, amounts in US dollars.
+# MAGIC The centre of the star schema: one row per payment, amounts in US dollars. Reads the Change Data Feed of the
+# MAGIC Silver payments, so only changed payments are touched. After a change of the currency rates, delete the table
+# MAGIC and the folder `facts` of the checkpoints: the next run then calculates everything.
 
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC CREATE OR REPLACE TABLE gpnip.gold.fact_payments
-# MAGIC CLUSTER BY (payment_date)
-# MAGIC COMMENT 'One row per payment, amounts in US dollars'
-# MAGIC AS
-# MAGIC WITH converted AS (
-# MAGIC   SELECT
-# MAGIC     p.*,
-# MAGIC     CAST(p.transaction_timestamp AS DATE)                               AS payment_date,
-# MAGIC     CAST(p.amount * c.usd_rate AS DECIMAL(18,2))                        AS amount_usd,
-# MAGIC     CAST(coalesce(p.settled_amount, 0) * c.usd_rate AS DECIMAL(18,2))   AS settled_usd,
-# MAGIC     CAST(p.refunded_amount * c.usd_rate AS DECIMAL(18,2))               AS refunded_usd,
-# MAGIC     CAST(p.charged_back_amount * c.usd_rate AS DECIMAL(18,2))           AS charged_back_usd
-# MAGIC   FROM gpnip.silver.payments AS p
-# MAGIC   LEFT JOIN gpnip.reference.currencies AS c ON p.currency_code = c.currency_code
+# MAGIC CREATE TABLE IF NOT EXISTS gpnip.gold.fact_payments (
+# MAGIC   transaction_id        STRING,
+# MAGIC   payment_date          DATE,
+# MAGIC   transaction_timestamp TIMESTAMP,
+# MAGIC   customer_id           STRING,
+# MAGIC   card_id               STRING,
+# MAGIC   merchant_id           STRING,
+# MAGIC   issuer_id             STRING,
+# MAGIC   acquirer_id           STRING,
+# MAGIC   channel               STRING,
+# MAGIC   is_cross_border       BOOLEAN,
+# MAGIC   payment_status        STRING,
+# MAGIC   response_code         STRING,
+# MAGIC   was_challenged        BOOLEAN,
+# MAGIC   is_approved           BOOLEAN,
+# MAGIC   currency_code         STRING,
+# MAGIC   amount                DECIMAL(18,3),
+# MAGIC   amount_usd            DECIMAL(18,2),
+# MAGIC   settled_usd           DECIMAL(18,2),
+# MAGIC   refunded_usd          DECIMAL(18,2),
+# MAGIC   charged_back_usd      DECIMAL(18,2),
+# MAGIC   net_usd               DECIMAL(20,2),
+# MAGIC   days_to_settle        INT,
+# MAGIC   disputes              BIGINT,
+# MAGIC   dispute_status        STRING,
+# MAGIC   fraud_score           INT
 # MAGIC )
-# MAGIC SELECT
-# MAGIC   transaction_id,
-# MAGIC   payment_date, transaction_timestamp,
-# MAGIC   customer_id, card_id, merchant_id, issuer_id, acquirer_id,
-# MAGIC   channel, is_cross_border,
-# MAGIC   payment_status, response_code, was_challenged,
-# MAGIC   CASE
-# MAGIC     WHEN payment_status IN ('NO_EVENTS', 'IN_PROGRESS') THEN NULL
-# MAGIC     ELSE payment_status <> 'DECLINED'
-# MAGIC   END                                                   AS is_approved,
-# MAGIC   currency_code, amount,
-# MAGIC   amount_usd, settled_usd, refunded_usd, charged_back_usd,
-# MAGIC   settled_usd - refunded_usd - charged_back_usd         AS net_usd,
-# MAGIC   date_diff(settled_at, transaction_timestamp)          AS days_to_settle,
-# MAGIC   disputes, dispute_status, fraud_score
-# MAGIC FROM converted;
+# MAGIC CLUSTER BY (payment_date)
+# MAGIC COMMENT 'One row per payment, amounts in US dollars';
+
+# COMMAND ----------
+
+def save_facts(batch, batch_id):
+    batch.createOrReplaceTempView("changes")
+
+    batch.sparkSession.sql("""
+    MERGE INTO gpnip.gold.fact_payments AS t
+    USING (
+      WITH latest AS (
+        SELECT *
+        FROM changes
+        WHERE _change_type <> 'update_preimage'
+        QUALIFY row_number() OVER (PARTITION BY transaction_id ORDER BY _commit_version DESC) = 1
+      ),
+      converted AS (
+        SELECT
+          p.*,
+          CAST(p.transaction_timestamp AS DATE)                             AS payment_date,
+          CAST(p.amount * c.usd_rate AS DECIMAL(18,2))                      AS amount_usd,
+          CAST(coalesce(p.settled_amount, 0) * c.usd_rate AS DECIMAL(18,2)) AS settled_usd,
+          CAST(p.refunded_amount * c.usd_rate AS DECIMAL(18,2))             AS refunded_usd,
+          CAST(p.charged_back_amount * c.usd_rate AS DECIMAL(18,2))         AS charged_back_usd
+        FROM latest AS p
+        LEFT JOIN gpnip.reference.currencies AS c ON p.currency_code = c.currency_code
+      )
+      SELECT
+        _change_type,
+        transaction_id,
+        payment_date, transaction_timestamp,
+        customer_id, card_id, merchant_id, issuer_id, acquirer_id,
+        channel, is_cross_border,
+        payment_status, response_code, was_challenged,
+        CASE
+          WHEN payment_status IN ('NO_EVENTS', 'IN_PROGRESS') THEN NULL
+          ELSE payment_status <> 'DECLINED'
+        END                                                AS is_approved,
+        currency_code, amount,
+        amount_usd, settled_usd, refunded_usd, charged_back_usd,
+        settled_usd - refunded_usd - charged_back_usd      AS net_usd,
+        date_diff(settled_at, transaction_timestamp)       AS days_to_settle,
+        disputes, dispute_status, fraud_score
+      FROM converted
+    ) AS s
+    ON t.transaction_id = s.transaction_id
+    WHEN MATCHED AND s._change_type = 'delete' THEN DELETE
+    WHEN MATCHED THEN UPDATE SET *
+    WHEN NOT MATCHED AND s._change_type <> 'delete' THEN INSERT *
+    """)
+
+# COMMAND ----------
+
+# The first run gets the whole table, every later one only what changed since then.
+(
+    spark.readStream
+    .option("readChangeFeed", "true")
+    .table("gpnip.silver.payments")
+    .writeStream
+    .foreachBatch(save_facts)
+    .option("checkpointLocation", "/Volumes/gpnip/silver/checkpoints/facts")
+    .trigger(availableNow=True)
+    .start()
+    .awaitTermination()
+)
 
 # COMMAND ----------
 

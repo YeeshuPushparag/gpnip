@@ -14,7 +14,7 @@ terraform/
   main.tf  variables.tf  outputs.tf  versions.tf  backend.tf
   platform/           Kafka (MSK) and its topics: own state, run only by Jenkins
   airflow/            Airflow (MWAA): own state, run only by Jenkins
-  generator/          Generator server (t3.medium): own state, run only by Jenkins
+  generator/          Generator server (t3.large): own state, run only by Jenkins
 ```
 
 One environment only (no dev/prod split): the project reuses a single set of
@@ -207,7 +207,7 @@ If a Kafka command says that `compose` is not a docker command, its download fai
 at first boot (`sudo tail -50 /var/log/cloud-init-output.log`); replace the
 server: `destroy`, then `apply`.
 
-- **Cost:** about $35 a month for `t3.medium` if left running, plus the 50 GB disk.
+- **Cost:** about $65 a month for `t3.large` if left running, plus the 50 GB disk.
   Stop it from the console when you are not using it, or `destroy` it: a new one is
   ready a few minutes after `apply`. Terraform never switches it on or off.
 

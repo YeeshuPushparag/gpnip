@@ -1,5 +1,5 @@
 #!/bin/bash
-# First boot: Docker and the gpnip-* commands (generate, upload, publish, check).
+# First boot: Docker and the gpnip-* commands (generate, upload, publish, check, pool, daily, live).
 set -euo pipefail
 
 dnf install -y docker
@@ -148,6 +148,81 @@ gpnip_prepare
 gpnip_compose check "$@"
 CHECK
 chmod 755 /usr/local/bin/gpnip-check
+
+cat > /usr/local/bin/gpnip-pool <<'POOL'
+#!/bin/bash
+# Makes the next pool of payments, which gpnip-live takes its payments from.
+#   sudo gpnip-pool                      100,000 payments
+#   sudo gpnip-pool --payments 2000
+set -euo pipefail
+. /usr/local/lib/gpnip/common.sh
+
+gpnip_prepare
+gpnip_run simulation.download --bucket "$BUCKET" --region "$REGION" --out /data
+gpnip_run simulation.pool --bucket "$BUCKET" --region "$REGION" --world /data/world "$@"
+POOL
+chmod 755 /usr/local/bin/gpnip-pool
+
+cat > /usr/local/bin/gpnip-daily <<'DAILY'
+#!/bin/bash
+# Delivers the settlements, refunds and disputes of the days that are over, like a bank.
+#   sudo gpnip-daily                     up to yesterday
+#   sudo gpnip-daily --date 2026-12-31
+set -euo pipefail
+. /usr/local/lib/gpnip/common.sh
+
+gpnip_prepare
+gpnip_run producers.daily --bucket "$BUCKET" --region "$REGION" "$@"
+DAILY
+chmod 755 /usr/local/bin/gpnip-daily
+
+cat > /usr/local/bin/gpnip-live <<'LIVE'
+#!/bin/bash
+# The gateway: takes payments from the pool, gives them the present time and sends them.
+#   sudo gpnip-live start                    500 to 850 payments a minute, to Kafka and S3
+#   sudo gpnip-live start --payments 200 400
+#   sudo gpnip-live start --no-kafka         to S3 only
+#   sudo gpnip-live status                   is it on, and what did it send lately?
+#   sudo gpnip-live stop                     saves the last file; waiting payments stay on disk
+# It also comes back by itself after a crash and after the server was switched off and on.
+set -euo pipefail
+. /usr/local/lib/gpnip/common.sh
+
+case "$*" in
+start*)
+    shift
+    gpnip_prepare
+
+    # A second start replaces the first one: with other options or a newer image.
+    docker stop gpnip-live >/dev/null 2>&1 || true
+    docker rm gpnip-live >/dev/null 2>&1 || true
+    docker run -d --name gpnip-live --init --restart unless-stopped --stop-timeout 90 \
+        --log-opt max-size=10m --log-opt max-file=3 \
+        -v "$DATA":/data "$IMAGE" producers.gateway --bucket "$BUCKET" --region "$REGION" \
+        --cluster ${cluster} --state /data/gateway "$@"
+    echo "The gateway is on. See its payments with: sudo gpnip-live status"
+    ;;
+status)
+    docker ps --all --filter name=gpnip-live --format '{{.Names}}: {{.Status}}'
+    docker logs --tail 10 gpnip-live
+    ;;
+stop)
+    if docker container inspect gpnip-live >/dev/null 2>&1; then
+        docker stop gpnip-live
+        docker logs --tail 3 gpnip-live
+        docker rm gpnip-live >/dev/null
+        echo "Stopped."
+    else
+        echo "No live payments are being sent."
+    fi
+    ;;
+*)
+    echo "usage: sudo gpnip-live start [--payments FROM TO] [--no-kafka] | status | stop" >&2
+    exit 2
+    ;;
+esac
+LIVE
+chmod 755 /usr/local/bin/gpnip-live
 
 # Docker Compose is not part of Amazon Linux's Docker package, so it comes from its
 # GitHub release: one fixed version, installed only if the checksum matches. Last, so

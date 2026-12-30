@@ -95,8 +95,8 @@ def save_events(batch, batch_id):
           FROM new_events
           WHERE problem IS NOT NULL
         ) AS s
-        ON  t.topic = s.topic AND t.partition = s.partition
-        AND t.offset = s.offset AND t.published_at = s.published_at
+        ON  t.topic = s.topic AND t.published_at = s.published_at AND t.value <=> s.value
+        AND t.partition <=> s.partition AND t.offset <=> s.offset
         WHEN NOT MATCHED THEN INSERT *
     """)
 

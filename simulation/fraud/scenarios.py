@@ -243,6 +243,19 @@ _BUILDERS = {
 }
 
 
+def build_context(cards, merchants, terminals, first, last) -> _Context:
+    """The active cards, shops and terminals that cases are built from."""
+    return _Context(cards, merchants, terminals, first, last)
+
+
+def build_case(scenario: str, context: _Context, card: dict, start, rng):
+    """
+    One attack on one card, from ``start`` on: a list of
+    ``(moment, merchant, terminal, amount_minor)`` in the order they happen.
+    """
+    return _BUILDERS[scenario](context, card, start, rng)
+
+
 def inject_fraud(
     transactions: list[dict],
     cards: list[dict],

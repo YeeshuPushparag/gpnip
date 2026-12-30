@@ -1,6 +1,6 @@
 # ADR 0033 — Airflow starts the daily Databricks job
 
-Status: accepted
+Status: replaced by ADR 0038
 
 ## Context
 

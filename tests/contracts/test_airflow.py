@@ -1,4 +1,5 @@
 """The Airflow stack, its workflows and the role they run with."""
+import hashlib
 import http.server
 import json
 import re
@@ -220,110 +221,48 @@ def s3(monkeypatch):
         yield client
 
 
-def test_the_next_batch_follows_the_highest_one(s3):
-    assert gpnip_aws.next_batch(s3, "data") == 1
+@pytest.mark.parametrize("containers, stops", [("", True), ("a1b2c3\n", False)])
+def test_the_server_is_not_switched_off_while_it_sends_live_payments(monkeypatch, containers, stops):
+    stopped = []
+    ec2 = type("Ec2", (), {"stop_instances": lambda self, InstanceIds: stopped.extend(InstanceIds)})()
+    monkeypatch.setattr(gpnip_aws, "run_on_generator", lambda *args, **options: containers)
 
-    for key in ("runs/batch-002.json", "runs/batch-011.json", "runs/other.json"):
-        s3.put_object(Bucket="data", Key=key, Body=b"{}")
-
-    assert gpnip_aws.next_batch(s3, "data") == 12
-
-
-def test_a_batch_is_complete_only_with_all_its_files(s3):
-    files = {"historical/clearing/batch-003.jsonl": {}, "labels/batch-003.jsonl": {}}
-    s3.put_object(Bucket="data", Key="runs/batch-003.json", Body=json.dumps({"files": files}).encode())
-    s3.put_object(Bucket="data", Key="labels/batch-003.jsonl", Body=b"x")
-
-    with pytest.raises(RuntimeError, match="historical/clearing/batch-003.jsonl"):
-        gpnip_aws.check_batch_in_s3(s3, "data", 3)
-
-    s3.put_object(Bucket="data", Key="historical/clearing/batch-003.jsonl", Body=b"x")
-    assert gpnip_aws.check_batch_in_s3(s3, "data", 3) == 2
+    assert gpnip_aws.stop_generator(ec2, None, "i-1") is stops
+    assert stopped == (["i-1"] if stops else [])
 
 
-def test_a_nightly_run_switches_the_server_off_and_makes_up_for_no_missed_night():
-    text = (DAGS / "gpnip_new_batch.py").read_text(encoding="utf-8")
-
-    assert 'CronTriggerTimetable("0 2 * * *", timezone="Asia/Kolkata")' in text
-    assert "catchup=False" in text and "start_date=" not in text
-    assert '"stop_server": Param(True' in text
+def put(s3, key, body=b"x"):
+    s3.put_object(Bucket="data", Key=key, Body=body, Metadata={"sha256": hashlib.sha256(body).hexdigest()})
 
 
-# ---- the last step: the Databricks job ----
+def test_a_pool_waits_until_a_gateway_begins_it(s3):
+    assert gpnip_aws.waiting_pools(s3, "data") == []
 
-class Databricks:
-    """Answers like the Jobs API: a run that goes through the given states."""
+    for key in ("pool/pool-1001.json", "pool/taken/pool-1001.json", "pool/pool-1002.json",
+                "pool/pool-1010.json", "pool/pool-1011.jsonl.gz"):
+        put(s3, key)
 
-    def __init__(self, *states, jobs=("gpnip_lakehouse",)):
-        self.states, self.jobs, self.sent = list(states), jobs, []
-
-    def __call__(self, method, path, values):
-        if path.endswith("/jobs/list"):
-            return {"jobs": [{"job_id": n, "settings": {"name": name}} for n, name in enumerate(self.jobs, 7)]}
-
-        if path.endswith("/run-now"):
-            self.sent.append(values)
-            return {"run_id": 99}
-
-        state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
-
-        if isinstance(state, Exception):
-            raise state
-
-        return {"state": state, "run_page_url": "https://run",
-                "tasks": [{"task_key": "checks", "state": state}]}
+    assert gpnip_aws.waiting_pools(s3, "data") == [1002, 1010], "1011 has no summary, so it is not complete"
 
 
-RUNNING = {"life_cycle_state": "RUNNING"}
-SUCCESS = {"life_cycle_state": "TERMINATED", "result_state": "SUCCESS"}
-FAILED = {"life_cycle_state": "TERMINATED", "result_state": "FAILED", "state_message": "checks failed"}
+@pytest.mark.parametrize("shape", [lambda sha: sha, lambda sha: {"sha256": sha, "records": 1}])
+def test_a_summary_is_true_only_with_all_its_files(s3, shape):
+    files = {"a.jsonl": shape(hashlib.sha256(b"x").hexdigest()), "b.jsonl": shape(hashlib.sha256(b"y").hexdigest())}
+    put(s3, "summary.json", json.dumps({"files": files}).encode())
+    put(s3, "a.jsonl")
+
+    with pytest.raises(RuntimeError, match="b.jsonl is missing"):
+        gpnip_aws.check_files(s3, "data", "summary.json")
+
+    put(s3, "b.jsonl", b"other")
+    with pytest.raises(RuntimeError, match="b.jsonl is not the file"):
+        gpnip_aws.check_files(s3, "data", "summary.json")
+
+    put(s3, "b.jsonl", b"y")
+    assert gpnip_aws.check_files(s3, "data", "summary.json") == 2
 
 
-def run_job(databricks, attempt="run-1/1", **options):
-    return gpnip_databricks.run_job(databricks, "gpnip_lakehouse", attempt, sleep=nap, **options)
-
-
-def test_the_job_is_started_once_and_waited_for(capsys):
-    databricks = Databricks(RUNNING, RUNNING, SUCCESS)
-
-    assert run_job(databricks) == "https://run"
-    assert [sent["job_id"] for sent in databricks.sent] == [7]
-    assert capsys.readouterr().out.count("checks ") == 2, "every state is shown once"
-
-
-@pytest.mark.parametrize("end", [FAILED, {"life_cycle_state": "SKIPPED"}, {"life_cycle_state": "INTERNAL_ERROR"}])
-def test_a_job_that_does_not_succeed_fails_the_workflow(end):
-    with pytest.raises(RuntimeError, match="gpnip_lakehouse ended with .*https://run"):
-        run_job(Databricks(RUNNING, end))
-
-
-def test_a_short_break_of_the_connection_is_no_failure():
-    assert run_job(Databricks(RUNNING, ConnectionError("503"), OSError("no route"), SUCCESS))
-
-    with pytest.raises(ConnectionError):
-        run_job(Databricks(ConnectionError("503")))
-
-
-def test_a_job_that_never_ends_is_an_error():
-    with pytest.raises(RuntimeError, match="still running after 60 seconds"):
-        run_job(Databricks(RUNNING), timeout=60)
-
-
-def test_a_new_try_gets_a_new_run_and_a_repeated_request_does_not():
-    databricks = Databricks(SUCCESS)
-
-    for attempt in ("run-1/1", "run-1/1", "run-1/2"):
-        run_job(databricks, attempt)
-
-    first, same, second = (sent["idempotency_token"] for sent in databricks.sent)
-    assert first == same != second and len(first) <= 64
-
-
-@pytest.mark.parametrize("jobs", [(), ("gpnip_lakehouse_copy",), ("gpnip_lakehouse", "gpnip_lakehouse")])
-def test_the_job_is_not_guessed(jobs):
-    with pytest.raises(RuntimeError, match="expected one Databricks job"):
-        run_job(Databricks(SUCCESS, jobs=jobs))
-
+# ---- Databricks ----
 
 @pytest.fixture
 def workspace():
@@ -447,25 +386,129 @@ def test_removing_the_login_can_be_repeated(login_script, error, code):
     assert login_script("remove", STUB_ERROR=error)[0].returncode == code
 
 
-def test_the_workflow_uses_commands_the_server_has():
-    text = (DAGS / "gpnip_new_batch.py").read_text(encoding="utf-8")
-    server = (ROOT / "terraform" / "generator" / "user_data.sh.tftpl").read_text(encoding="utf-8")
-    commands = set(re.findall(r'f"(gpnip-\w+) --', text))
+# ---- the live switch ----
 
-    assert commands == {"gpnip-generate", "gpnip-publish", "gpnip-check"}
-    assert all(f"/usr/local/bin/{c} <<" in server for c in commands)
+class Stream:
+    """A continuous job of the bundle, as the Jobs API answers."""
+
+    def __init__(self, status, *states):
+        self.settings = {"name": "gpnip_live_stream", "continuous": {"pause_status": status},
+                         "performance_target": "PERFORMANCE_OPTIMIZED", "tasks": [{"task_key": "live"}]}
+        self.states, self.sent = list(states), []
+
+    def __call__(self, method, path, values):
+        name = path.removeprefix("/api/2.2/jobs/")
+
+        if method == "POST":
+            self.sent.append((name, values))
+            return {}
+
+        if name == "list":
+            return {"jobs": [{"job_id": 7, "settings": {"name": "gpnip_live_stream"}}]}
+
+        if name == "get":
+            return {"job_id": 7, "settings": json.loads(json.dumps(self.settings))}
+
+        assert (name, values) == ("runs/list", {"job_id": 7, "active_only": "true"})
+        state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        return {"runs": [{"state": {"life_cycle_state": state}}]} if state else {}
+
+
+def switch(stream, on):
+    gpnip_databricks.switch_stream(stream, "gpnip_live_stream", on, sleep=nap)
+
+
+def test_the_stream_is_switched_on_with_all_its_settings_and_waited_for():
+    stream = Stream("PAUSED", None, "PENDING", "RUNNING")
+    switch(stream, True)
+
+    assert stream.sent == [("reset", {"job_id": 7, "new_settings": {
+        **stream.settings, "continuous": {"pause_status": "UNPAUSED"}}})]
+    assert stream.states == ["RUNNING"]
+
+
+def test_switching_off_ends_the_present_run_and_waits_for_its_end():
+    stream = Stream("UNPAUSED", "RUNNING", "TERMINATING", None)
+    switch(stream, False)
+
+    assert [name for name, _ in stream.sent] == ["reset", "runs/cancel-all"]
+    assert stream.sent[0][1]["new_settings"]["continuous"] == {"pause_status": "PAUSED"}
+
+
+def test_switching_twice_changes_nothing_more():
+    on = Stream("UNPAUSED", "RUNNING")
+    switch(on, True)
+    assert on.sent == []
+
+    off = Stream("PAUSED", None)
+    switch(off, False)
+    assert [name for name, _ in off.sent] == ["runs/cancel-all"]
+
+
+@pytest.mark.parametrize("on, state", [(True, "PENDING"), (True, None), (False, "RUNNING")])
+def test_a_stream_that_does_not_follow_the_switch_is_an_error(on, state):
+    with pytest.raises(RuntimeError, match="its state is still"):
+        switch(Stream("PAUSED", state), on)
+
+
+def test_live_payments_are_seen_only_when_a_new_minute_was_sent(monkeypatch):
+    answers = ["500 to 850 payments every minute", "2026-12-29 21:59 0 payments, 0 on the waiting list, 0 events sent\n",
+               "2026-12-29 22:00 612 payments, 37 on the waiting list, 700 events sent\n"]
+    monkeypatch.setattr(gpnip_aws, "run_on_generator", lambda *args, **options: answers.pop(0))
+    gpnip_aws.wait_for_live_payments(None, "i-1", sleep=nap)
+    assert answers == []
+
+    monkeypatch.setattr(gpnip_aws, "run_on_generator", lambda *args, **options: "There is no Kafka cluster")
+    with pytest.raises(RuntimeError, match="no live payments"):
+        gpnip_aws.wait_for_live_payments(None, "i-1", sleep=nap)
+
+
+def test_the_line_the_workflow_waits_for_is_the_one_the_sender_writes():
+    assert ' {self.events} events sent")' in (ROOT / "producers" / "gateway.py").read_text(encoding="utf-8")
+
+
+def test_the_workflows_use_commands_the_server_has():
+    server = (ROOT / "terraform" / "generator" / "user_data.sh.tftpl").read_text(encoding="utf-8")
+    text = "".join(path.read_text(encoding="utf-8") for path in DAGS.glob("gpnip_*.py"))
+    commands = set(re.findall(r'f?"(gpnip-[a-z]+) (?:start|stop|status|--)', text))
+    script = server.split("/usr/local/bin/gpnip-live <<")[1].split("\nLIVE\n")[0]
+
+    assert commands == {"gpnip-live", "gpnip-pool", "gpnip-daily"}
+    assert all(f"cat > /usr/local/bin/{name} <<" in server for name in commands)
+    assert all(re.search(rf"^{action}\*?\)", script, re.M) for action in ("start", "stop", "status"))
+
+
+def test_one_list_names_every_workflow_that_uses_the_server():
+    names = set(re.findall(r"^(gpnip_\w+)\(\)$", "".join(
+        path.read_text(encoding="utf-8") for path in DAGS.glob("gpnip_*.py")), re.M))
+    text = (DAGS / "gpnip_server.py").read_text(encoding="utf-8")
+
+    assert names == set(re.findall(r'"(gpnip_\w+)"', text))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Airflow does not run on Windows")
-def test_the_workflow_loads_in_airflow():
+def test_the_workflows_load_in_airflow_in_the_right_order():
     pytest.importorskip("airflow.sdk", reason="Airflow is not installed here")
-    import gpnip_new_batch
+    import gpnip_daily_files
+    import gpnip_fill_pool
+    import gpnip_live
 
-    dag = gpnip_new_batch.gpnip_new_batch()
-    order = ["generate", "check_s3", "publish", "check_kafka", "stop_server"]
-    assert dag.start_date is None and dag.catchup is False
-    assert set(dag.task_ids) == {"start_server", "choose_batch", "run_databricks", *order}
-    assert dag.get_task("check_kafka").downstream_task_ids == {"stop_server", "run_databricks"}
+    by_hand = [
+        (gpnip_live.gpnip_live_start(), ["start_server", "stream_on", "start_payments", "see_payments"]),
+        (gpnip_live.gpnip_live_stop(), ["start_server", "stop_payments", "read_last_events",
+                                        "stream_off", "stop_server"]),
+    ]
+    planned = [
+        (gpnip_fill_pool.gpnip_fill_pool(), ["pool_is_low", "start_server", "make_pool", "check_s3", "stop_server"]),
+        (gpnip_daily_files.gpnip_daily_files(), ["start_server", "deliver", "check_s3", "stop_server"]),
+    ]
 
-    for before, after in zip(order, order[1:]):
-        assert after in dag.get_task(before).downstream_task_ids
+    for dag, order in by_hand + planned:
+        assert dag.catchup is False and dag.max_active_runs == 1
+        assert set(dag.task_ids) == set(order) | ({"choose_day"} if "deliver" in order else set())
+
+        for before, after in zip(order, order[1:]):
+            assert after in dag.get_task(before).downstream_task_ids
+
+    assert all(dag.schedule is None for dag, _ in by_hand)
+    assert all(dag.get_task("stop_server").is_teardown for dag, _ in planned)

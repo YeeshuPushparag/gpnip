@@ -221,7 +221,8 @@
         "SELECT\n",
         "  sum(events)                                         AS events,\n",
         "  sum(approved)                                       AS approved,\n",
-        "  sum(fraud_signals)                                  AS fraud_signals,\n",
+        "  (SELECT count(*) FROM gpnip.realtime.fraud_alerts\n",
+        "   WHERE published_at > (SELECT max(minute) FROM gpnip.realtime.payments_per_minute) - INTERVAL 2 HOURS) AS alarms,\n",
         "  sum(events * average_delay_seconds) / sum(events)   AS delay\n",
         "FROM gpnip.realtime.payments_per_minute\n",
         "WHERE minute > (SELECT max(minute) FROM gpnip.realtime.payments_per_minute) - INTERVAL 2 HOURS"
@@ -1075,7 +1076,7 @@
             "name": "live_subtitle",
             "multilineTextboxSpec": {
               "lines": [
-                "The latest live show: events from Kafka, one bar for each minute. While events are sent, refresh the page to see new minutes."
+                "The last two hours with live events, one bar for each minute, as of the last refresh. For a picture that moves by itself, open the notebook 09_live_view."
               ]
             }
           },
@@ -1192,8 +1193,8 @@
                   "datasetName": "live_totals",
                   "fields": [
                     {
-                      "name": "sum(fraud_signals)",
-                      "expression": "SUM(`fraud_signals`)"
+                      "name": "sum(alarms)",
+                      "expression": "SUM(`alarms`)"
                     }
                   ],
                   "disaggregated": false
@@ -1205,8 +1206,8 @@
               "widgetType": "counter",
               "encodings": {
                 "value": {
-                  "fieldName": "sum(fraud_signals)",
-                  "displayName": "Fraud signals",
+                  "fieldName": "sum(alarms)",
+                  "displayName": "Fraud alarms",
                   "format": {
                     "type": "number",
                     "abbreviation": "compact",
@@ -1219,7 +1220,7 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "Fraud signals"
+                "title": "Fraud alarms"
               }
             }
           },

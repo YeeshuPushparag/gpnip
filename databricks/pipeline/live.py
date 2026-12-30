@@ -111,7 +111,6 @@ def payments_per_minute():
           count(*)                                                AS events,
           count_if(e.event_type = 'AUTHORIZATION_APPROVED')       AS approved,
           count_if(e.event_type = 'AUTHORIZATION_DECLINED')       AS declined,
-          count_if(e.event_type = 'FRAUD_SIGNAL_RAISED')          AS fraud_signals,
           round(sum(
             CASE WHEN e.event_type = 'AUTHORIZATION_APPROVED'
                  THEN e.payload:requested_amount::DECIMAL(18,3) * c.usd_rate

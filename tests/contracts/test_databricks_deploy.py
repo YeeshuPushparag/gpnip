@@ -97,10 +97,12 @@ def test_the_dashboards_get_a_warehouse():
 
 CLI = r'''
 echo "cli $*" >> "$STUB_LOG"
+echo "live ${BUNDLE_VAR_live_status-unset}" >> "$STUB_LOG"
 echo "brokers $BUNDLE_VAR_kafka_brokers bucket $BUNDLE_VAR_data_bucket" >> "$STUB_LOG"
 case "$*" in
   "jobs get 7 -o json") echo '{"settings": {"tasks": [{"pipeline_task": {"pipeline_id": "p-1"}}]}}' ;;
   "jobs list -o json") echo "$STUB_JOBS" ;;
+  "api get /api/2.2/jobs/get?job_id=7") echo "$STUB_LIVE" ;;
   "warehouses list -o json") echo '[{"id": "w-1", "name": "Starter"}]' ;;
   *"summary -o json"*) echo "$STUB_SUMMARY" ;;
   *"plan -o json"*) printf '{"plan": {"resources.pipelines.gpnip_live": {"action": "%s"}}}' "$STUB_ACTION" ;;
@@ -110,6 +112,13 @@ esac
 
 def jobs(*names):
     return json.dumps([{"job_id": 7, "settings": {"name": name}} for name in names])
+
+
+def live(status):
+    """The live job as the API answers, with settings that must not get lost."""
+    return json.dumps({"job_id": 7, "settings": {
+        "name": "gpnip_live_stream", "continuous": {"pause_status": status},
+        "performance_target": "PERFORMANCE_OPTIMIZED", "tasks": [{"task_key": "live"}]}})
 
 
 AWS = r'''
@@ -168,7 +177,7 @@ def job(tmp_path):
             env={"PATH": f"{tools}:/usr/bin:/bin", "STUB_LOG": str(log),
                  "HOME": str(tmp_path / "home"), "STUB_DOWNLOADS": str(downloads),
                  "DATABRICKS_HOST": "https://workspace", "DATABRICKS_TOKEN": "secret-token",
-                 "STUB_ACTION": "update", "STUB_SUMMARY": "{}", "STUB_JOBS": jobs("gpnip_lakehouse", "gpnip_backfill", "gpnip_live"), **env})
+                 "STUB_ACTION": "update", "STUB_SUMMARY": "{}", "STUB_LIVE": live("PAUSED"), "STUB_JOBS": jobs("gpnip_lakehouse", "gpnip_backfill", "gpnip_live"), **env})
         calls = re.findall(r"^cli (.+)", log.read_text(), re.M)
         return result, calls
 
@@ -310,6 +319,34 @@ def test_a_push_deploys_only_from_main_and_only_after_the_tests():
 
 def test_the_login_is_given_to_the_deployment_only():
     assert "credentials(" not in MAIN.split("stage('Deploy to Databricks')")[0]
+
+
+@needs_bash
+@pytest.mark.parametrize("action, before, after", [
+    ("live-on", "PAUSED", "UNPAUSED"), ("live-off", "UNPAUSED", "PAUSED"), ("live-on", "UNPAUSED", "UNPAUSED"),
+])
+def test_the_live_switch_changes_only_the_switch(job, action, before, after):
+    result, calls = job(action, STUB_JOBS=jobs("gpnip_live_stream"), STUB_LIVE=live(before))
+    (sent,) = [c.split(" --json ")[1] for c in calls if c.startswith("api post /api/2.2/jobs/reset")]
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(sent) == {"job_id": 7, "new_settings": json.loads(live(after))["settings"]}
+    assert not [c for c in calls if c.startswith("bundle")], "nothing is deployed"
+
+    ended = [json.loads(c.split(" --json ")[1]) for c in calls if "/runs/cancel-all" in c]
+    assert ended == ([{"job_id": 7}] if after == "PAUSED" else []), "off ends the present run too"
+
+
+@needs_bash
+@pytest.mark.parametrize("names, now, expected", [
+    (["gpnip_live_stream"], "UNPAUSED", "UNPAUSED"), (["gpnip_live_stream"], "PAUSED", "PAUSED"),
+    (["something else"], "UNPAUSED", "PAUSED"),
+])
+def test_a_deployment_keeps_the_live_stream_as_it_is(job, names, now, expected):
+    result, _ = job("deploy", STUB_JOBS=jobs(*names), STUB_LIVE=live(now))
+
+    assert result.returncode == 0, result.stderr
+    assert re.findall(r"^live (\w+)\ncli|^cli bundle deploy.*\nlive (\w+)", job.log.read_text(), re.M)[-1][1] == expected
 
 
 def test_the_manual_job_never_starts_by_itself_and_plans_first():

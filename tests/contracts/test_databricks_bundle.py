@@ -15,7 +15,7 @@ FILES = sorted(p for p in BUNDLE.rglob("*") if p.is_file() and p.suffix in {".py
 sys.path.insert(0, str(BUNDLE / "src"))
 from lakehouse.batches import batch_files  # noqa: E402
 from lakehouse.sla import TARGETS, judge  # noqa: E402
-from lakehouse.topics import DOMAINS, bronze_table, cluster_id  # noqa: E402
+from lakehouse.topics import DOMAINS, bronze_table  # noqa: E402
 
 
 def read(path):
@@ -57,9 +57,8 @@ def test_every_notebook_of_a_job_exists(job):
 def test_the_daily_job_runs_in_the_right_order():
     assert {name: after(task) for name, task in LAKEHOUSE.items()} == {
         "bronze_files": set(),
-        "bronze_kafka": set(),
         "silver_reference": {"bronze_files"},
-        "silver_events": {"bronze_kafka"},
+        "silver_events": {"bronze_files"},
         "silver_transactions": {"bronze_files"},
         "silver_payments": {"silver_events", "silver_transactions"},
         "gold_dimensions": {"silver_reference"},
@@ -69,6 +68,54 @@ def test_the_daily_job_runs_in_the_right_order():
         "fraud_scores": {"fraud_features"},
         "checks": {"gold_results", "fraud_scores"},
     }
+
+
+def test_the_daily_job_runs_every_night_after_the_daily_files():
+    schedule = JOBS["gpnip_lakehouse"]["schedule"]
+    files = read(ROOT / "airflow" / "dags" / "gpnip_daily_files.py")
+
+    assert schedule == {"quartz_cron_expression": "0 0 2 * * ?", "timezone_id": "Asia/Kolkata",
+                        "pause_status": "UNPAUSED"}
+    assert 'CronTriggerTimetable("0 1 * * *", timezone=ZONE)' in files and 'ZONE = "Asia/Kolkata"' in files
+
+
+def test_the_daily_job_needs_no_kafka():
+    for name, task in LAKEHOUSE.items():
+        text = read(BUNDLE / "resources" / task["notebook_task"]["notebook_path"])
+        assert 'format("kafka")' not in text and "kafka_brokers" not in text, name
+
+
+@pytest.mark.parametrize("name, table", [
+    ("silver/04_payments", "gpnip.silver.payments"), ("gold/02_facts", "gpnip.gold.fact_payments"),
+    ("fraud/02_features", "gpnip.ml.payment_features"),
+])
+def test_the_big_tables_are_never_calculated_again_completely(name, table):
+    text = read(BUNDLE / "notebooks" / f"{name}.py")
+    assert f"CREATE TABLE IF NOT EXISTS {table} (" in text and f"MERGE INTO {table} AS t" in text
+    assert "CREATE OR REPLACE TABLE" not in text
+
+
+def test_starting_again_empties_every_table_that_keeps_payments():
+    text = read(BUNDLE / "notebooks" / "10_start_again.py")
+    code = "".join(c for c in cells(BUNDLE / "notebooks" / "10_start_again.py") if c.startswith("REFERENCE"))
+    names = {"DOMAINS": DOMAINS, "bronze_table": bronze_table}
+    exec(code, names)
+    kept = set()
+
+    for path in NOTEBOOKS:
+        kept |= set(re.findall(r"CREATE TABLE IF NOT EXISTS (gpnip\.[\w.]+)", read(path)))
+        kept |= set(re.findall(r'saveAsTable\("(gpnip\.[\w.]+)"\)', read(path)))
+
+    # The results of the checks are a diary of the platform, not of the payments.
+    assert {t for t in kept if not t.startswith("gpnip.monitoring.")} <= {*names["EMPTY"], *names["DROP"]}
+    assert text.index("if not confirmed") < text.index("TRUNCATE TABLE") < text.index("dbutils.fs.rm")
+    assert not any("10_start_again" in read(p) for p in (BUNDLE / "resources").glob("*.yml"))
+
+
+def test_every_stream_has_a_checkpoint_of_its_own():
+    text = "".join(read(p) for p in NOTEBOOKS)
+    places = re.findall(r'"checkpointLocation", (f?"[^"]+"|\w+)', text)
+    assert len(places) >= 6 and len(places) == len(set(places))
 
 
 @pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill", "gpnip_replay", "gpnip_train_fraud_model"])
@@ -124,8 +171,8 @@ def test_a_missed_service_level_is_counted_and_a_missing_measurement_is_not():
         judge({"something else": 1})
 
 
-def test_the_live_stream_is_deployed_switched_off():
-    assert JOBS["gpnip_live_stream"]["continuous"]["pause_status"] == "PAUSED"
+def test_a_deployment_leaves_the_live_stream_as_it_is():
+    assert JOBS["gpnip_live_stream"]["continuous"]["pause_status"] == "${var.live_status}"
 
 
 @pytest.mark.parametrize("job", ["gpnip_lakehouse", "gpnip_backfill", "gpnip_train_fraud_model"])
@@ -160,11 +207,12 @@ def test_the_pipeline_keeps_its_name_and_place():
 
 
 def test_every_table_of_the_pipeline_has_its_full_name():
-    text = read(BUNDLE / "pipeline" / "live.py")
+    text = "".join(read(p) for p in sorted((BUNDLE / "pipeline").glob("*.py")))
     tables = re.findall(r'(?:dp\.table|dp\.materialized_view|create_streaming_table)\(\s*name="([^"]+)"', text)
     assert sorted(tables) == [
         "gpnip.realtime.events", "gpnip.realtime.events_broken", "gpnip.realtime.events_raw",
-        "gpnip.realtime.payments_per_minute", "gpnip.silver.customer_history",
+        "gpnip.realtime.fraud_alerts", "gpnip.realtime.payments_per_minute",
+        "gpnip.realtime.purchases", "gpnip.silver.customer_history",
     ]
 
 
@@ -173,12 +221,14 @@ def test_the_pipeline_cannot_be_deleted_by_a_deployment():
 
 
 def test_the_pipeline_gets_the_brokers_it_reads():
-    text = read(BUNDLE / "pipeline" / "live.py")
+    text = "".join(read(p) for p in (BUNDLE / "pipeline").glob("*.py"))
     assert set(re.findall(r'spark\.conf\.get\("([\w.]+)"\)', text)) == set(PIPELINE["configuration"])
 
 
 def test_the_pipeline_never_reads_kafka_from_the_beginning():
-    assert '.option("startingOffsets", "latest")' in read(BUNDLE / "pipeline" / "live.py")
+    for path in (BUNDLE / "pipeline").glob("*.py"):
+        text = read(path)
+        assert text.count('format("kafka")') == text.count('.option("startingOffsets", "latest")') == 1, path.name
 
 
 def test_a_deleted_customer_does_not_stop_the_pipeline():
@@ -188,7 +238,7 @@ def test_a_deleted_customer_does_not_stop_the_pipeline():
 # --- values that do not belong in the code --------------------------------------
 
 def test_no_variable_has_a_value_in_the_repository():
-    assert set(CONFIG["variables"]) == {"kafka_brokers", "data_bucket", "warehouse_id"}
+    assert set(CONFIG["variables"]) == {"kafka_brokers", "data_bucket", "warehouse_id", "live_status"}
     assert not [name for name, v in CONFIG["variables"].items() if "default" in v]
 
 
@@ -240,23 +290,14 @@ def test_all_imports_are_in_the_first_python_cell(path):
 
 def test_a_stream_does_not_depend_on_the_shared_functions():
     # foreachBatch runs on another machine, where src/ cannot be imported.
-    text = read(BUNDLE / "notebooks" / "silver" / "02_events.py")
-    assert "def save_events" in text
+    for name, function in (("silver/02_events", "save_events"), ("silver/03_transactions", "save_transactions"),
+                           ("silver/04_payments", "save_payments"), ("gold/02_facts", "save_facts")):
+        text = read(BUNDLE / "notebooks" / f"{name}.py")
+        body = text.split(f"def {function}(")[1].split("# COMMAND")[0]
+        assert ".sparkSession.sql(" in body and "spark." not in body.replace("batch.sparkSession.", ""), name
 
 
 # --- shared functions -------------------------------------------------------------
-
-def test_the_name_of_the_checkpoints_comes_from_the_cluster():
-    # Another name would read the whole cluster again.
-    brokers = ",".join(f"b-{n}-public.gpnipkafka.abc123.c2.kafka.eu-west-1.amazonaws.com:9198" for n in (1, 2))
-    assert cluster_id(brokers) == "abc123"
-
-
-@pytest.mark.parametrize("brokers", ["", "localhost:9092", "b-1.other.abc.c2.kafka.amazonaws.com:9198"])
-def test_an_address_of_something_else_is_refused(brokers):
-    with pytest.raises(ValueError):
-        cluster_id(brokers)
-
 
 def test_the_tables_of_the_topics():
     assert [bronze_table(d) for d in DOMAINS] == [

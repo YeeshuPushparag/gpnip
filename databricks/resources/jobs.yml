@@ -1,9 +1,14 @@
 resources:
   jobs:
-    # The daily batch: files and Kafka to Bronze, Silver, Gold, then the checks.
+    # The daily batch: files from S3 to Bronze, Silver, Gold, then the checks. Every night at
+    # 02:00 Indian time, one hour after the bank's daily files. It needs neither Kafka nor Airflow.
     gpnip_lakehouse:
       name: gpnip_lakehouse
       max_concurrent_runs: 1
+      schedule:
+        quartz_cron_expression: "0 0 2 * * ?"
+        timezone_id: Asia/Kolkata
+        pause_status: UNPAUSED
       # An email while a run is still going, if it takes longer than promised (src/lakehouse/sla.py).
       health:
         rules:
@@ -18,15 +23,10 @@ resources:
       parameters:
         - name: data_bucket
           default: ${var.data_bucket}
-        - name: kafka_brokers
-          default: ${var.kafka_brokers}
       tasks:
         - task_key: bronze_files
           notebook_task:
             notebook_path: ../notebooks/bronze/01_load_files.py
-        - task_key: bronze_kafka
-          notebook_task:
-            notebook_path: ../notebooks/bronze/02_load_kafka.py
         - task_key: silver_reference
           depends_on:
             - task_key: bronze_files
@@ -34,7 +34,7 @@ resources:
             notebook_path: ../notebooks/silver/01_reference.py
         - task_key: silver_events
           depends_on:
-            - task_key: bronze_kafka
+            - task_key: bronze_files
           notebook_task:
             notebook_path: ../notebooks/silver/02_events.py
         - task_key: silver_transactions
@@ -83,7 +83,7 @@ resources:
             base_parameters:
               job_start: "{{job.start_time.iso_datetime}}"
 
-    # Events of old batches from S3, without Kafka; then the whole daily job.
+    # Events of old batches from S3 once more; then the whole daily job.
     gpnip_backfill:
       name: gpnip_backfill
       max_concurrent_runs: 1
@@ -159,7 +159,7 @@ resources:
         on_failure:
           - ${workspace.current_user.userName}
       continuous:
-        pause_status: PAUSED
+        pause_status: ${var.live_status}
       tasks:
         - task_key: live
           pipeline_task:

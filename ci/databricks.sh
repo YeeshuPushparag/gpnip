@@ -3,10 +3,11 @@
 #   bash ci/databricks.sh plan     show what a deployment would change; change nothing
 #   bash ci/databricks.sh bind     once: take over the pipeline and jobs that exist already
 #   bash ci/databricks.sh deploy   deploy the saved plan, or make one first
+#   bash ci/databricks.sh live-on  switch the live stream on; live-off switches it off
 #
 # Needs DATABRICKS_HOST and DATABRICKS_TOKEN (Jenkins credentials). Everything else is
 # looked up: the bucket from the AWS account, the Kafka addresses from the running cluster,
-# the SQL warehouse of the dashboards from the workspace.
+# the SQL warehouse of the dashboards and the state of the live stream from the workspace.
 # The Databricks CLI is downloaded once, checked, and kept in Jenkins' own folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -52,7 +53,7 @@ kafka() {
 }
 
 look_up_values() {
-    local account credentials arn brokers
+    local account credentials arn brokers jobs
     account="$(aws sts get-caller-identity --query Account --output text)"
     credentials="$(aws sts assume-role --role-session-name gpnip-databricks \
         --role-arn "arn:aws:iam::${account}:role/gpnip-terraform-platform" \
@@ -82,6 +83,39 @@ look_up_values() {
 
     BUNDLE_VAR_warehouse_id="$(databricks warehouses list -o json | python3 ci/databricks_plan.py warehouse)"
     export BUNDLE_VAR_warehouse_id
+
+    # A deployment leaves the live stream as it is: on stays on, off stays off.
+    BUNDLE_VAR_live_status=PAUSED
+    jobs="$(databricks jobs list -o json)"
+
+    # Without the job there is nothing to keep: this is the first deployment.
+    if grep -q '"gpnip_live_stream"' <<<"$jobs"; then
+        BUNDLE_VAR_live_status="$(live_job "$jobs" | python3 ci/databricks_plan.py live-status)"
+    fi
+
+    export BUNDLE_VAR_live_status
+}
+
+# The complete settings of the live job. Its argument is the list of all jobs.
+live_job() {
+    local id
+    id="$(python3 ci/databricks_plan.py job gpnip_live_stream <<<"$1")"
+    databricks api get "/api/2.2/jobs/get?job_id=$id"
+}
+
+# live PAUSED or UNPAUSED. The button in the workspace cannot do this for a job of the
+# bundle, because it changes only one setting; here the complete settings are sent back.
+live() {
+    local settings
+    settings="$(live_job "$(databricks jobs list -o json)" | python3 ci/databricks_plan.py live-settings "$1")"
+    databricks api post /api/2.2/jobs/reset --json "$settings" >/dev/null
+
+    if [ "$1" = PAUSED ]; then  # off means now, not after the run that has begun
+        databricks api post /api/2.2/jobs/runs/cancel-all \
+            --json "$(python3 -c 'import json, sys; print(json.dumps({"job_id": json.load(sys.stdin)["job_id"]}))' <<<"$settings")" >/dev/null
+    fi
+
+    echo "The live stream gpnip_live_stream is now $1"
 }
 
 plan() {
@@ -107,7 +141,7 @@ bind() {
 }
 
 case "${1:-}" in
-plan | bind | deploy) install_cli ;;
+plan | bind | deploy | live-on | live-off) install_cli ;;
 esac
 
 case "${1:-}" in
@@ -139,8 +173,14 @@ deploy)
     rm -f "$PLAN"
     databricks bundle summary
     ;;
+live-on)
+    live UNPAUSED
+    ;;
+live-off)
+    live PAUSED
+    ;;
 *)
-    echo "usage: bash ci/databricks.sh plan|bind|deploy" >&2
+    echo "usage: bash ci/databricks.sh plan|bind|deploy|live-on|live-off" >&2
     exit 2
     ;;
 esac

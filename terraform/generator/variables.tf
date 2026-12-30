@@ -20,8 +20,9 @@ variable "platform_role_arn" {
 }
 
 variable "instance_type" {
-  type    = string
-  default = "t3.medium"
+  description = "8 GB of memory: a pool for 1 million customers needs 5.7 GB."
+  type        = string
+  default     = "t3.large"
 }
 
 variable "volume_gb" {

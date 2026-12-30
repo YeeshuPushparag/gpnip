@@ -1,7 +1,8 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # Backfill
-# MAGIC Loads the events of one batch (`2`) or a range (`1-9`) from S3 into Bronze, without Kafka.
+# MAGIC Loads the events of one batch (`2`) or a range (`1-9`) from S3 into Bronze once more, for example after
+# MAGIC a table was damaged. New files need no backfill: the daily job finds them by itself.
 
 # COMMAND ----------
 
@@ -38,7 +39,7 @@ for domain in DOMAINS:
             get_json_object(value, '$.transaction_id') AS key,
             value,
             CAST(CAST(regexp_extract(_metadata.file_name, 'batch-([0-9]+)', 1) AS INT) AS STRING) AS batch,
-            's3-backfill'                              AS topic,
+            'payment.{domain}'                         AS topic,
             CAST(NULL AS INT)                          AS partition,
             CAST(NULL AS BIGINT)                       AS offset,
             _metadata.file_modification_time           AS published_at,

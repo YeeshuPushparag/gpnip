@@ -44,6 +44,14 @@ CHECKS = [
      """SELECT abs((SELECT count(*) FROM gpnip.silver.payments)
                  - (SELECT count(DISTINCT transaction_id) FROM gpnip.gold.fact_payments))
                + (SELECT count(*) - count(DISTINCT transaction_id) FROM gpnip.gold.fact_payments)"""),
+    ("ERROR", "every settlement reached its payment",
+     """SELECT count(*) FROM gpnip.silver.events AS e
+        JOIN gpnip.silver.payments AS p ON e.transaction_id = p.transaction_id
+        WHERE e.event_type = 'SETTLEMENT_COMPLETED' AND p.payment_status <> 'SETTLED'"""),
+    ("ERROR", "the fact table knows the newest status",
+     """SELECT count(*) FROM gpnip.silver.payments AS p
+        JOIN gpnip.gold.fact_payments AS f ON p.transaction_id = f.transaction_id
+        WHERE p.payment_status <> f.payment_status OR p.disputes <> f.disputes"""),
     ("ERROR", "captured + reversed is not more than authorized",
      """SELECT count(*) FROM gpnip.silver.payments
         WHERE captured_amount + reversed_amount > authorized_amount"""),

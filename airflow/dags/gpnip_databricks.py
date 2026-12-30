@@ -1,8 +1,7 @@
-"""What the GPNIP workflows do in Databricks: start a job there and wait for its result.
+"""What the GPNIP workflows do in Databricks: switch the live stream on and off.
 
 Only Python's own library, so nothing has to be installed in Airflow.
 """
-import hashlib
 import json
 import time
 import urllib.error
@@ -11,8 +10,6 @@ import urllib.request
 
 # Written by the Jenkins job gpnip-airflow (ci/airflow-login.sh), encrypted.
 LOGIN = "/gpnip/airflow/databricks"
-
-DONE = ("TERMINATED", "SKIPPED", "INTERNAL_ERROR")
 
 
 def connect(ssm):
@@ -57,48 +54,34 @@ def job_id(call, name: str) -> int:
     return found[0]
 
 
-def run_job(call, name: str, attempt: str, timeout: int = 3000, sleep=time.sleep) -> str:
-    """Run a job, show the state of its tasks, and fail if it fails.
+def switch_stream(call, name: str, on: bool, timeout: int = 900, sleep=time.sleep) -> None:
+    """Switch a continuous job on or off, and wait until it really runs or has really ended."""
+    job = job_id(call, name)
+    settings = call("GET", "/api/2.2/jobs/get", {"job_id": job})["settings"]
+    status = "UNPAUSED" if on else "PAUSED"
 
-    ``attempt`` names this try. Databricks starts only one run for it, even if asked twice.
-    """
-    run = call("POST", "/api/2.2/jobs/run-now", {
-        "job_id": job_id(call, name),
-        "idempotency_token": hashlib.sha256(attempt.encode()).hexdigest(),
-    })["run_id"]
-    shown, waited, problems = {}, 0, 0
-    print(f"started {name}, run {run}")
+    if settings["continuous"]["pause_status"] != status:
+        # A job of the bundle takes only its complete settings, not one of them.
+        settings["continuous"]["pause_status"] = status
+        call("POST", "/api/2.2/jobs/reset", {"job_id": job, "new_settings": settings})
+
+    if not on:
+        call("POST", "/api/2.2/jobs/runs/cancel-all", {"job_id": job})
+
+    print(f"{name} is {status}")
+    waited, state = 0, None
 
     while waited < timeout:
         sleep(15)
         waited += 15
+        runs = call("GET", "/api/2.2/jobs/runs/list", {"job_id": job, "active_only": "true"}).get("runs", [])
+        now = runs[0]["state"]["life_cycle_state"] if runs else "no run"
 
-        try:
-            answer = call("GET", "/api/2.2/jobs/runs/get", {"run_id": run})
-            problems = 0
-        except OSError as error:  # no connection, or Databricks is busy: the run itself goes on
-            if isinstance(error, PermissionError) or problems == 5:
-                raise
+        if now != state:
+            state = now
+            print(f"{name}: {state}")
 
-            problems += 1
-            print(f"no answer, trying again: {error}")
-            continue
+        if state == ("RUNNING" if on else "no run"):
+            return
 
-        for task in answer.get("tasks", []):
-            state = task["state"].get("result_state") or task["state"]["life_cycle_state"]
-
-            if shown.get(task["task_key"]) != state:
-                shown[task["task_key"]] = state
-                print(f"{task['task_key']:22} {state}")
-
-        state = answer["state"]
-
-        if state["life_cycle_state"] in DONE:
-            if state.get("result_state") != "SUCCESS":
-                raise RuntimeError(f"{name} ended with {state.get('result_state') or state['life_cycle_state']}. "
-                                   f"{state.get('state_message', '')} {answer['run_page_url']}")
-
-            print(f"{name} succeeded: {answer['run_page_url']}")
-            return answer["run_page_url"]
-
-    raise RuntimeError(f"{name} is still running after {timeout} seconds. It goes on in Databricks, run {run}")
+    raise RuntimeError(f"{name} is {status}, but after {timeout} seconds its state is still: {state}")

@@ -2,7 +2,7 @@
 # MAGIC %md
 # MAGIC # Repair and replay
 # MAGIC Repairs the broken events that wait in quarantine and puts them into Bronze again. The daily job then
-# MAGIC treats them like new events. What cannot be repaired has to be published again from S3.
+# MAGIC treats them like new events. What cannot be repaired needs a good copy in a new file.
 
 # COMMAND ----------
 
@@ -90,7 +90,7 @@ rest = [(row.value_hash, event_id_in(row.value)) for row in waiting if row.value
 
 # MAGIC %sql
 # MAGIC SELECT status, problem, count(*) AS events, collect_set(batch) AS batches,
-# MAGIC        CASE WHEN status = 'waiting' THEN 'publish these batches again' ELSE '' END AS what_to_do
+# MAGIC        CASE WHEN status = 'waiting' THEN 'deliver a good copy in a new file' ELSE '' END AS what_to_do
 # MAGIC FROM gpnip.monitoring.broken_events
 # MAGIC GROUP BY status, problem
 # MAGIC ORDER BY status DESC, problem;

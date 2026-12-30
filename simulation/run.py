@@ -2,11 +2,16 @@
 
     python -m simulation.run --transactions 5000 --seed 42 --out data
     python -m simulation.run --transactions 100000 --batches 10 --out data
+    python -m simulation.run --transactions 100000 --batches 20 --until now --out data
 
 The world (customers, cards, merchants, terminals) is created on the first run
 and reused afterwards, whatever its size; each batch adds new transactions. The
 seed follows from the batch number, so no two batches hold the same purchases.
 Several batches in one command run one after another, so memory stays at one batch.
+
+With ``--until`` the batches are one history that ends at that moment: all of them cover the
+90 days before it. What happens to a payment afterwards, such as its settlement, is not known
+yet, so it goes to ``waiting/<date>/`` and is delivered on its day (producers.daily).
 """
 import argparse
 import time
@@ -42,6 +47,10 @@ def _timestamp(text: str) -> datetime:
     return value
 
 
+def _moment(text: str) -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0) if text == "now" else _timestamp(text)
+
+
 def build_parser() -> argparse.ArgumentParser:
     run = RunConfig()
     world = WorldConfig()
@@ -61,9 +70,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help="number of the first batch")
     parser.add_argument("--batches", type=int, default=1,
                         help="how many batches to run, one after another")
-    parser.add_argument("--as-of", type=_timestamp, default=run.as_of,
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument("--as-of", type=_timestamp, default=run.as_of,
                         help="end of the first batch's 90-day purchase window "
                              "(ISO time)")
+    window.add_argument("--until", type=_moment, default=None,
+                        help="make a history that ends at this moment (ISO time "
+                             "or 'now'): the same 90 days for every batch")
     parser.add_argument("--fraud-rate", type=float, default=run.fraud_rate)
     parser.add_argument("--schema-check", choices=("full", "sample"),
                         default="full",
@@ -94,8 +107,9 @@ def world_settings(args, world_dir: Path) -> WorldConfig:
     return replace(saved_config(world_dir) if reuse else WorldConfig(), **asked)
 
 
-def batch_configs(base: RunConfig, batches: int) -> list[RunConfig]:
-    """The settings of each batch: next batch number, next seed, next 90 days."""
+def batch_configs(base: RunConfig, batches: int, span: timedelta = BATCH_SPAN) -> list[RunConfig]:
+    """The settings of each batch: next batch number, next seed, next 90 days.
+    A span of zero gives every batch the same 90 days."""
     if isinstance(batches, bool) or not isinstance(batches, int) or batches < 1:
         raise ValueError("batches must be a positive integer.")
 
@@ -104,7 +118,7 @@ def batch_configs(base: RunConfig, batches: int) -> list[RunConfig]:
             base,
             batch=base.batch + index,
             seed=base.seed + index,
-            as_of=base.as_of + BATCH_SPAN * index,
+            as_of=base.as_of + span * index,
         )
         for index in range(batches)
     ]
@@ -122,9 +136,9 @@ def main(argv=None) -> int:
         base = RunConfig(
             transactions=args.transactions,
             seed=RunConfig().seed + args.batch - 1 if args.seed is None else args.seed,
-            batch=args.batch, as_of=args.as_of, fraud_rate=args.fraud_rate,
+            batch=args.batch, as_of=args.until or args.as_of, fraud_rate=args.fraud_rate,
         )
-        configs = batch_configs(base, args.batches)
+        configs = batch_configs(base, args.batches, timedelta(0) if args.until else BATCH_SPAN)
 
         # Refuse before doing any work if any batch already exists.
         for config in configs:
@@ -145,12 +159,17 @@ def main(argv=None) -> int:
             f"{len(world['merchants'])} merchants)"
         )
 
+        if args.until:
+            # To continue after a break: the same moment, and --batch for the next number.
+            print(f"History until {args.until.isoformat()}")
+
         for config in configs:
             started = time.time()
             result = run_pipeline(world, config)
             generated = time.time()
-            summary = write_run(result, config, out, rate)
+            summary = write_run(result, config, out, rate, until=args.until)
             finished = time.time()
+            del result  # before the next batch begins, or two would be in memory
 
             counts = summary["validation"]
             auth = summary["authentication"]

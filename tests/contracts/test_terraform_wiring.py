@@ -13,6 +13,9 @@ from pathlib import Path
 import hcl2
 import pytest
 
+from producers import daily, gateway
+from simulation.pool import cli as pool_cli
+
 ROOT = Path(__file__).resolve().parents[2]
 TERRAFORM = ROOT / "terraform"
 MODULES = TERRAFORM / "modules"
@@ -147,7 +150,7 @@ needs_bash = pytest.mark.skipif(
 
 
 @needs_bash
-@pytest.mark.parametrize("name", ["COMMON", "GENERATE", "UPLOAD", "PUBLISH", "CHECK"])
+@pytest.mark.parametrize("name", ["COMMON", "GENERATE", "UPLOAD", "PUBLISH", "CHECK", "POOL", "DAILY", "LIVE"])
 def test_each_embedded_script_has_valid_shell_syntax(tmp_path, name):
     script = tmp_path / name
     script.write_text(embedded(name), encoding="utf-8")
@@ -161,10 +164,12 @@ def test_the_start_up_script_installs_the_commands_and_their_library():
 
     for path in ("/usr/local/lib/gpnip/common.sh", "/usr/local/bin/gpnip-generate",
                  "/usr/local/bin/gpnip-upload", "/usr/local/bin/gpnip-publish",
-                 "/usr/local/bin/gpnip-check", "/usr/local/lib/gpnip/compose.yml"):
+                 "/usr/local/bin/gpnip-check", "/usr/local/bin/gpnip-pool",
+                 "/usr/local/bin/gpnip-daily", "/usr/local/bin/gpnip-live",
+                 "/usr/local/lib/gpnip/compose.yml"):
         assert f"cat > {path} <<" in body
 
-    for command in ("generate", "upload", "publish", "check"):
+    for command in ("generate", "upload", "publish", "check", "pool", "daily", "live"):
         assert f"chmod 755 /usr/local/bin/gpnip-{command}" in body
 
     assert "BUCKET=gpnip-data-123456789012" in body
@@ -183,6 +188,7 @@ case "$(basename "$0") $1" in
     esac ;;
   "docker login") cat > /dev/null ;;
   "docker compose") echo "image $GPNIP_IMAGE" >> "$GPNIP_LOG"; exit "${STUB_COMPOSE-0}" ;;
+  "docker container") exit "${STUB_CONTAINER-0}" ;;
   "docker run")
     if [ -n "${STUB_FAIL-}" ] && printf '%s' "$*" | grep -q -- "$STUB_FAIL"; then exit 1; fi ;;
 esac
@@ -203,7 +209,8 @@ def server(tmp_path):
         (tools / name).chmod(0o755)
 
     for name, marker in (("gpnip-generate", "GENERATE"), ("gpnip-upload", "UPLOAD"),
-                         ("gpnip-publish", "PUBLISH"), ("gpnip-check", "CHECK")):
+                         ("gpnip-publish", "PUBLISH"), ("gpnip-check", "CHECK"),
+                         ("gpnip-pool", "POOL"), ("gpnip-daily", "DAILY"), ("gpnip-live", "LIVE")):
         text = embedded(marker).replace("/usr/local/lib/gpnip", str(lib))
         (tools / name).write_text(text, encoding="utf-8")
         (tools / name).chmod(0o755)
@@ -297,6 +304,64 @@ def test_the_registry_password_goes_through_stdin_and_never_the_command_line(ser
 
 
 # ---- the Kafka commands, run through Docker Compose ----
+
+@needs_bash
+def test_live_starts_once_in_the_background_and_comes_back_by_itself(server, tmp_path):
+    result, runs = server("gpnip-live", "start", "--payments", "200", "400")
+    log = (tmp_path / "log").read_text()
+
+    assert result.returncode == 0, result.stderr
+    assert len(runs) == 1, "the gateway needs the pool, not the world"
+    assert " -d --name gpnip-live " in runs[0] and "--restart unless-stopped" in runs[0]
+    assert log.index("docker stop gpnip-live") < log.index("docker run -d"), "never two of them"
+    assert runs[0].split(" producers.gateway ")[1] == (
+        "--bucket gpnip-data-123456789012 --region ap-south-1 --cluster gpnip-kafka "
+        "--state /data/gateway --payments 200 400")
+
+
+@needs_bash
+@pytest.mark.parametrize("name, program, parser", [
+    ("LIVE", "producers.gateway", gateway.build_parser), ("POOL", "simulation.pool", pool_cli.build_parser),
+    ("DAILY", "producers.daily", daily.build_parser),
+])
+def test_the_options_of_the_commands_are_known_to_their_programs(name, program, parser):
+    options = set(re.findall(r"(--[a-z]+)", embedded(name).split(program)[1].split("\n    echo")[0]))
+    assert options and options <= {o for action in parser()._actions for o in action.option_strings}
+
+
+@needs_bash
+def test_the_daily_files_are_delivered_for_the_day_asked(server):
+    result, (run,) = server("gpnip-daily", "--date", "2026-12-31")
+
+    assert result.returncode == 0, result.stderr
+    assert run.split(" producers.daily ")[1] == (
+        "--bucket gpnip-data-123456789012 --region ap-south-1 --date 2026-12-31")
+
+
+@needs_bash
+def test_a_pool_is_made_from_the_world_in_s3(server):
+    result, runs = server("gpnip-pool", "--payments", "2000")
+
+    assert result.returncode == 0, result.stderr
+    assert "simulation.download" in runs[0]
+    assert runs[1].split(" simulation.pool ")[1] == (
+        "--bucket gpnip-data-123456789012 --region ap-south-1 --world /data/world --payments 2000")
+
+
+@needs_bash
+@pytest.mark.parametrize("arguments, code", [(["stop"], 0), (["status"], 0), ([], 2), (["restart"], 2)])
+def test_live_can_be_stopped_and_looked_at(server, arguments, code):
+    result, runs = server("gpnip-live", *arguments)
+    assert (result.returncode, runs) == (code, [])
+
+
+@needs_bash
+def test_stopping_when_nothing_runs_is_no_error(server, tmp_path):
+    result, _ = server("gpnip-live", "stop", STUB_CONTAINER="1")
+
+    assert result.returncode == 0 and "No live payments" in result.stdout
+    assert "docker stop" not in (tmp_path / "log").read_text()
+
 
 def compose_service(name: str) -> str:
     return embedded("COMPOSE").split(f"\n  {name}:\n")[1].split("\n\n")[0]

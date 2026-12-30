@@ -27,7 +27,7 @@ from pathlib import Path
 WORLD_FILES = ("customers", "cards", "merchants", "terminals")
 MANIFEST = "manifest.json"
 MANIFEST_KEY = "world/manifest.json"
-BATCH_PATTERN = re.compile(r"^batch-(\d{3})\.json$")
+BATCH_PATTERN = re.compile(r"^batch-(\d{3,6})\.json$")
 
 
 @dataclass(frozen=True)

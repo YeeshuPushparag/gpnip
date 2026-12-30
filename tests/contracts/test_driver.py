@@ -130,7 +130,7 @@ def test_invalid_world_config(overrides):
 
 
 @pytest.mark.parametrize("overrides", [
-    {"transactions": 0}, {"batch": 0}, {"batch": 1000}, {"seed": 1.5},
+    {"transactions": 0}, {"batch": 0}, {"batch": 1_000_000}, {"seed": 1.5},
     {"as_of": datetime(2026, 1, 1)}, {"fraud_rate": 1.5},
     {"uncaptured_probability": 0.7, "partial_capture_probability": 0.5},
     {"fraud": {}}, {"authentication": None}, {"timing": 5},
@@ -479,9 +479,6 @@ def test_unknown_event_types_and_domains_are_rejected():
         domain_of("PAYMENT_TELEPORTED")
 
     with pytest.raises(ValueError):
-        topic_of("transactions")  # a record file, not an event topic
-
-    with pytest.raises(ValueError):
         topic_of("nonsense")
 
 
@@ -490,7 +487,8 @@ def test_domains_match_the_specification():
         "transactions", "authorizations", "clearing", "settlements",
         "refunds", "disputes", "fraud-signals",
     )
-    assert [topic_of(d) for d in EVENT_DOMAINS] == [
+    assert [topic_of(d) for d in DOMAINS] == [
+        "payment.transactions",
         "payment.authorizations", "payment.clearing", "payment.settlements",
         "payment.refunds", "payment.disputes", "payment.fraud-signals",
     ]
@@ -635,7 +633,7 @@ def test_batch_configs_step_seed_batch_and_window():
             batch_configs(base, bad)
 
     with pytest.raises(ValueError, match="batch"):
-        batch_configs(RunConfig(batch=998), 5)  # would pass batch 999
+        batch_configs(RunConfig(batch=999_998), 5)  # would pass batch 999999
 
 
 def test_cli_schema_check_modes(tmp_path):
@@ -810,3 +808,56 @@ def test_sampling_always_checks_the_first_events_of_each_type(result):
 
     with pytest.raises(ValueError, match="schema"):
         validate_run(events, 0.001)
+
+
+# ---- a history that ends now ----
+
+UNTIL = datetime(2026, 12, 31, 8, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(scope="module")
+def history(tmp_path_factory):
+    out = tmp_path_factory.mktemp("history")
+    assert main(["--transactions", "300", "--batches", "2", "--until", UNTIL.isoformat(), "--out", str(out)]) == 0
+    return out
+
+
+def _rows(paths):
+    return [json.loads(line) for path in paths for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_all_batches_of_a_history_cover_the_same_days_before_its_end(history):
+    for number in ("001", "002"):
+        times = [datetime.fromisoformat(r["transaction_timestamp"])
+                 for r in _rows([history / f"historical/transactions/batch-{number}.jsonl"])]
+        assert UNTIL - timedelta(days=91) < min(times) < UNTIL - timedelta(days=80)
+        assert UNTIL - timedelta(days=10) < max(times) <= UNTIL
+
+
+def test_nothing_in_a_history_is_later_than_its_end_and_nothing_is_lost(history):
+    known = [r for r in _rows((history / "historical").glob("*/batch-*.jsonl")) if "event_timestamp" in r]
+    files = list((history / "waiting").glob("*/*.jsonl"))
+    later = _rows(files)
+
+    assert max(datetime.fromisoformat(r["event_timestamp"]) for r in known) <= UNTIL
+    assert later and min(datetime.fromisoformat(r["due"]) for r in later) > UNTIL
+    validate_run(known + [r["record"] for r in later])
+
+    for path in files:
+        for row in _rows([path]):
+            india = datetime.fromisoformat(row["due"]) + timedelta(hours=5, minutes=30)
+            assert path.parent.name == str(india.date())
+            assert row["due"] == row["record"]["event_timestamp"]
+            assert row["domain"] == domain_of(row["record"]["event_type"])
+
+
+def test_the_waiting_files_belong_to_their_batch(history):
+    listed = [key for path in (history / "runs").glob("*.json")
+              for key in json.loads(path.read_text(encoding="utf-8"))["files"]]
+    there = {p.relative_to(history).as_posix() for p in (history / "waiting").rglob("*.jsonl")}
+    assert there == {key for key in listed if key.startswith("waiting/")}
+
+
+def test_a_history_cannot_have_two_ends(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["--until", "now", "--as-of", "2026-12-01", "--out", str(tmp_path)])

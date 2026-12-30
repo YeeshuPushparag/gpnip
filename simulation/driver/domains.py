@@ -5,8 +5,8 @@ specification, section 5) and one Kafka topic ``payment.<domain>`` (section 4.3)
 Keys for Kafka are ``transaction_id``.
 
 ``transactions`` is the purchase record the events are built from. It is not an
-event: no event type has it, so it has a file but no Kafka topic until a
-transaction event is defined.
+event. The gateway sends it to ``payment.transactions``, keyed by ``card_id``,
+because the live fraud rules need the card.
 """
 
 DOMAINS = (
@@ -58,9 +58,9 @@ def domain_of(event_type: str) -> str:
 
 
 def topic_of(domain: str) -> str:
-    """The Kafka topic of an event domain."""
-    if domain not in EVENT_DOMAINS:
-        raise ValueError(f"{domain!r} is not an event domain.")
+    """The Kafka topic of a domain. The purchase record has one too: only it knows the card."""
+    if domain not in DOMAINS:
+        raise ValueError(f"{domain!r} is not a domain.")
 
     return f"payment.{domain}"
 
