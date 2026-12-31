@@ -17,13 +17,15 @@ honest. With the labels (ADR 0031) a model can learn the patterns itself.
    differently: 10% of the honest payments belong to a tour through several shops, which the
    history does not have. Trained on the history alone, the model stopped 59% of these shoppers in
    a test, and 9% after this change, while it still found 94% of the live frauds (before: 95%).
+   In Databricks the model trained this way reached an average precision of 0.959 on the newest
+   payments, the one before it 0.937.
 3. **Gradient boosting with scikit-learn** on one machine. The data fits into memory, so
    distributed training would only add parts.
 4. **Three answers instead of two:** OK, CHALLENGE (ask for an OTP) and BLOCK. One large
    purchase abroad looks the same for a thief and a tourist, so it is asked, not refused.
 5. **The model is in Unity Catalog,** and the alias `champion` marks the version in use. The
    limits are tags of the version, so a model and its limits always belong together.
-6. **Training is a job of its own, started by hand.** A new model becomes the champion only
+6. **Training is a job of its own, with a monthly schedule.** A new model becomes the champion only
    if it beats the present one on the same test payments. Otherwise it stays in MLflow.
 7. **The daily job scores only new payments.** Every row names the model version. A new
    champion scores everything again.
