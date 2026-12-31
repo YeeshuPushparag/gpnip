@@ -98,12 +98,15 @@ def test_the_dashboards_get_a_warehouse():
 CLI = r'''
 echo "cli $*" >> "$STUB_LOG"
 echo "live ${BUNDLE_VAR_live_status-unset}" >> "$STUB_LOG"
+echo "schedules ${BUNDLE_VAR_schedules_status-unset}" >> "$STUB_LOG"
 echo "brokers $BUNDLE_VAR_kafka_brokers bucket $BUNDLE_VAR_data_bucket" >> "$STUB_LOG"
 case "$*" in
   "jobs get 7 -o json") echo '{"settings": {"tasks": [{"pipeline_task": {"pipeline_id": "p-1"}}]}}' ;;
   "jobs list -o json") echo "$STUB_JOBS" ;;
   "apps get gpnip-analyst -o json") [ -n "$STUB_APP" ] && printf '{"compute_status": {"state": "%s"}}' "$STUB_APP" || exit 1 ;;
   "api get /api/2.2/jobs/get?job_id=7") echo "$STUB_LIVE" ;;
+  "api get /api/2.2/jobs/get?job_id=8") echo "$STUB_NIGHT" ;;
+  "api get /api/2.2/jobs/get?job_id=9") echo "$STUB_NIGHT" | sed 's/8/9/' ;;
   "warehouses list -o json") echo '[{"id": "w-1", "name": "Starter"}]' ;;
   *"summary -o json"*) echo "$STUB_SUMMARY" ;;
   *"plan -o json"*) printf '{"plan": {"resources.pipelines.gpnip_live": {"action": "%s"}}}' "$STUB_ACTION" ;;
@@ -112,7 +115,8 @@ esac
 
 
 def jobs(*names):
-    return json.dumps([{"job_id": 7, "settings": {"name": name}} for name in names])
+    ids = {"gpnip_lakehouse": 8, "gpnip_train_fraud_model": 9}
+    return json.dumps([{"job_id": ids.get(name, 7), "settings": {"name": name}} for name in names])
 
 
 def live(status):
@@ -120,6 +124,11 @@ def live(status):
     return json.dumps({"job_id": 7, "settings": {
         "name": "gpnip_live_stream", "continuous": {"pause_status": status},
         "performance_target": "PERFORMANCE_OPTIMIZED", "tasks": [{"task_key": "live"}]}})
+
+
+def night(status):
+    return json.dumps({"job_id": 8, "settings": {
+        "name": "a job", "schedule": {"quartz_cron_expression": "0 0 2 * * ?", "pause_status": status}, "tasks": []}})
 
 
 AWS = r'''
@@ -178,7 +187,7 @@ def job(tmp_path):
             env={"PATH": f"{tools}:/usr/bin:/bin", "STUB_LOG": str(log),
                  "HOME": str(tmp_path / "home"), "STUB_DOWNLOADS": str(downloads),
                  "DATABRICKS_HOST": "https://workspace", "DATABRICKS_TOKEN": "secret-token",
-                 "STUB_ACTION": "update", "STUB_SUMMARY": "{}", "STUB_LIVE": live("PAUSED"), "STUB_JOBS": jobs("gpnip_lakehouse", "gpnip_backfill", "gpnip_live"), **env})
+                 "STUB_ACTION": "update", "STUB_SUMMARY": "{}", "STUB_LIVE": live("PAUSED"), "STUB_NIGHT": night("UNPAUSED"), "STUB_JOBS": jobs("gpnip_lakehouse", "gpnip_backfill", "gpnip_live"), **env})
         calls = re.findall(r"^cli (.+)", log.read_text(), re.M)
         return result, calls
 
@@ -254,7 +263,7 @@ def test_bind_takes_over_everything_also_under_its_old_name(job):
     assert result.returncode == 0, result.stderr
     assert [c for c in calls if "deployment bind" in c] == [
         "bundle deployment bind gpnip_live p-1 --auto-approve",
-        "bundle deployment bind gpnip_lakehouse 7 --auto-approve",
+        "bundle deployment bind gpnip_lakehouse 8 --auto-approve",
         "bundle deployment bind gpnip_backfill 7 --auto-approve",
         "bundle deployment bind gpnip_live_stream 7 --auto-approve",
     ]
@@ -263,7 +272,7 @@ def test_bind_takes_over_everything_also_under_its_old_name(job):
 @needs_bash
 def test_bind_can_be_repeated(job):
     done = {"pipelines": {"gpnip_live": {"id": "p-1"}},
-            "jobs": {name: {"id": "7"} for name in ("gpnip_lakehouse", "gpnip_backfill", "gpnip_live_stream")}}
+            "jobs": {name: {"id": "8" if name == "gpnip_lakehouse" else "7"} for name in ("gpnip_lakehouse", "gpnip_backfill", "gpnip_live_stream")}}
     result, calls = job("bind", STUB_SUMMARY=json.dumps({"resources": done}))
 
     assert result.returncode == 0, result.stderr
@@ -369,6 +378,26 @@ def test_a_deployment_starts_only_a_running_app_again(job, state, started):
     runs = [c for c in calls if c.startswith("bundle run")]
     assert runs == (["bundle run gpnip_app_rights", "bundle run gpnip_analyst"] if started else [])
     assert calls.index("apps get gpnip-analyst -o json") < next(n for n, c in enumerate(calls) if c.startswith("bundle deploy"))
+
+
+@needs_bash
+@pytest.mark.parametrize("action, before, after", [
+    ("schedules-off", "UNPAUSED", "PAUSED"), ("schedules-on", "PAUSED", "UNPAUSED")])
+def test_the_schedules_have_a_button(job, action, before, after):
+    result, calls = job(action, STUB_JOBS=jobs("gpnip_lakehouse", "gpnip_train_fraud_model"), STUB_NIGHT=night(before))
+    assert result.returncode == 0, result.stderr
+    sent = [json.loads(c.split(" --json ")[1]) for c in calls if c.startswith("api post /api/2.2/jobs/reset")]
+    assert [s["job_id"] for s in sent] == [8, 9]
+    assert all(s["new_settings"] == json.loads(night(after))["settings"] for s in sent), "only the switch changes"
+    assert not [c for c in calls if c.startswith("bundle") or "cancel" in c], "a running job may finish"
+
+
+@needs_bash
+@pytest.mark.parametrize("now", ["PAUSED", "UNPAUSED"])
+def test_a_deployment_keeps_the_schedules_as_they_are(job, now):
+    result, _ = job("deploy", STUB_NIGHT=night(now))
+    assert result.returncode == 0, result.stderr
+    assert re.findall(r"^cli bundle deploy.*\nlive \w+\nschedules (\w+)", job.log.read_text(), re.M) == [now]
 
 
 def test_the_manual_job_never_starts_by_itself_and_plans_first():

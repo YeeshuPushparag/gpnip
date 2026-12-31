@@ -4,6 +4,8 @@
 #   bash ci/databricks.sh bind     once: take over the pipeline and jobs that exist already
 #   bash ci/databricks.sh deploy   deploy the saved plan, or make one first
 #   bash ci/databricks.sh live-on  switch the live stream on; live-off switches it off
+#   bash ci/databricks.sh schedules-on   the nightly job and the monthly training start by themselves;
+#                                        schedules-off: only by hand
 #   bash ci/databricks.sh app-on   start the analyst's app with the deployed code; app-off stops it
 #
 # Needs DATABRICKS_HOST and DATABRICKS_TOKEN (Jenkins credentials). Everything else is
@@ -85,38 +87,42 @@ look_up_values() {
     BUNDLE_VAR_warehouse_id="$(databricks warehouses list -o json | python3 ci/databricks_plan.py warehouse)"
     export BUNDLE_VAR_warehouse_id
 
-    # A deployment leaves the live stream as it is: on stays on, off stays off.
+    # A deployment leaves the live stream and the schedules as they are: on stays on, off stays off.
     BUNDLE_VAR_live_status=PAUSED
+    BUNDLE_VAR_schedules_status=PAUSED
     jobs="$(databricks jobs list -o json)"
 
     # Without the job there is nothing to keep: this is the first deployment.
     if grep -q '"gpnip_live_stream"' <<<"$jobs"; then
-        BUNDLE_VAR_live_status="$(live_job "$jobs" | python3 ci/databricks_plan.py live-status)"
+        BUNDLE_VAR_live_status="$(job_settings gpnip_live_stream "$jobs" | python3 ci/databricks_plan.py status)"
+    fi
+    if grep -q '"gpnip_lakehouse"' <<<"$jobs"; then
+        BUNDLE_VAR_schedules_status="$(job_settings gpnip_lakehouse "$jobs" | python3 ci/databricks_plan.py status)"
     fi
 
-    export BUNDLE_VAR_live_status
+    export BUNDLE_VAR_live_status BUNDLE_VAR_schedules_status
 }
 
-# The complete settings of the live job. Its argument is the list of all jobs.
-live_job() {
+# job_settings <name> <list of all jobs>: the complete settings of this job.
+job_settings() {
     local id
-    id="$(python3 ci/databricks_plan.py job gpnip_live_stream <<<"$1")"
+    id="$(python3 ci/databricks_plan.py job "$1" <<<"$2")"
     databricks api get "/api/2.2/jobs/get?job_id=$id"
 }
 
-# live PAUSED or UNPAUSED. The button in the workspace cannot do this for a job of the
+# switch <job> PAUSED or UNPAUSED. The button in the workspace cannot do this for a job of the
 # bundle, because it changes only one setting; here the complete settings are sent back.
-live() {
+switch() {
     local settings
-    settings="$(live_job "$(databricks jobs list -o json)" | python3 ci/databricks_plan.py live-settings "$1")"
+    settings="$(job_settings "$1" "$(databricks jobs list -o json)" | python3 ci/databricks_plan.py settings "$2")"
     databricks api post /api/2.2/jobs/reset --json "$settings" >/dev/null
 
-    if [ "$1" = PAUSED ]; then  # off means now, not after the run that has begun
+    if [ "$1 $2" = "gpnip_live_stream PAUSED" ]; then  # off means now, not after the run that has begun
         databricks api post /api/2.2/jobs/runs/cancel-all \
             --json "$(python3 -c 'import json, sys; print(json.dumps({"job_id": json.load(sys.stdin)["job_id"]}))' <<<"$settings")" >/dev/null
     fi
 
-    echo "The live stream gpnip_live_stream is now $1"
+    echo "$1 is now $2"
 }
 
 # Both wait for the end. Without its rights the app would show only errors.
@@ -148,7 +154,7 @@ bind() {
 }
 
 case "${1:-}" in
-plan | bind | deploy | live-on | live-off | app-on | app-off) install_cli ;;
+plan | bind | deploy | live-on | live-off | schedules-on | schedules-off | app-on | app-off) install_cli ;;
 esac
 
 case "${1:-}" in
@@ -188,10 +194,18 @@ deploy)
     fi
     ;;
 live-on)
-    live UNPAUSED
+    switch gpnip_live_stream UNPAUSED
     ;;
 live-off)
-    live PAUSED
+    switch gpnip_live_stream PAUSED
+    ;;
+schedules-on)
+    switch gpnip_lakehouse UNPAUSED
+    switch gpnip_train_fraud_model UNPAUSED
+    ;;
+schedules-off)  # a run that has begun may finish
+    switch gpnip_lakehouse PAUSED
+    switch gpnip_train_fraud_model PAUSED
     ;;
 app-on)
     look_up_values
@@ -201,7 +215,7 @@ app-off)
     databricks apps stop gpnip-analyst
     ;;
 *)
-    echo "usage: bash ci/databricks.sh plan|bind|deploy|live-on|live-off|app-on|app-off" >&2
+    echo "usage: bash ci/databricks.sh plan|bind|deploy|live-on|live-off|schedules-on|schedules-off|app-on|app-off" >&2
     exit 2
     ;;
 esac

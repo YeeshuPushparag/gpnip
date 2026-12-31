@@ -15,6 +15,9 @@ Everything that runs in Databricks, as a bundle (Declarative Automation Bundles)
 
 ## Jobs
 
+The two schedules, of `gpnip_lakehouse` and `gpnip_train_fraud_model`, are switched with the Jenkins job `gpnip-databricks`:
+`schedules-on` and `schedules-off`. A deployment leaves them as they are.
+
 | Job | Starts | Does |
 |---|---|---|
 | `gpnip_lakehouse` | every night at 02:00 Indian time | new files from S3 to Bronze, Silver, Gold, a fraud score for every new payment, then the checks and a refresh of the dashboards |

@@ -154,6 +154,8 @@ and `databricks/app/requirements.txt` are installed too.
 
 ## Limits
 
+- The project is finished, so the schedules are switched off and the AWS parts are switched off to save cost. Everything can be
+  built again from this repository.
 - The frauds are simulated and follow clear patterns. Real fraud is harder.
 - It runs in the free edition of Databricks, so the live part is switched on for a few hours at a time. The gateway and the
   workflows are made to run all day.

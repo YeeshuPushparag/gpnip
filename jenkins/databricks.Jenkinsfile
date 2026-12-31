@@ -7,8 +7,8 @@ pipeline {
     agent any
 
     parameters {
-        choice(name: 'ACTION', choices: ['plan', 'bind', 'deploy', 'live-on', 'live-off', 'app-on', 'app-off'],
-               description: 'plan shows what would change and changes nothing. bind is needed once: the bundle takes over the pipeline and jobs that exist already. deploy uploads the code and updates the jobs; it waits for your approval and starts nothing. live-on and live-off switch the live stream. app-on gives the analyst app its rights and starts it with the deployed code; app-off stops it.')
+        choice(name: 'ACTION', choices: ['plan', 'bind', 'deploy', 'live-on', 'live-off', 'schedules-on', 'schedules-off', 'app-on', 'app-off'],
+               description: 'plan shows what would change and changes nothing. bind is needed once: the bundle takes over the pipeline and jobs that exist already. deploy uploads the code and updates the jobs; it waits for your approval and starts nothing. live-on and live-off switch the live stream. schedules-on and schedules-off do the same for the nightly job and the monthly training. app-on gives the analyst app its rights and starts it with the deployed code; app-off stops it.')
     }
 
     options {
@@ -36,7 +36,7 @@ pipeline {
 
         stage('Switch') {
             when {
-                expression { params.ACTION in ['live-on', 'live-off', 'app-on', 'app-off'] }
+                expression { params.ACTION in ['live-on', 'live-off', 'schedules-on', 'schedules-off', 'app-on', 'app-off'] }
             }
             steps {
                 script {
@@ -48,7 +48,7 @@ pipeline {
 
         stage('Plan') {
             when {
-                expression { !(params.ACTION in ['live-on', 'live-off', 'app-on', 'app-off']) }
+                expression { !(params.ACTION in ['live-on', 'live-off', 'schedules-on', 'schedules-off', 'app-on', 'app-off']) }
             }
             steps {
                 script {

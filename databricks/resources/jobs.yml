@@ -8,7 +8,7 @@ resources:
       schedule:
         quartz_cron_expression: "0 0 2 * * ?"
         timezone_id: Asia/Kolkata
-        pause_status: UNPAUSED
+        pause_status: ${var.schedules_status}
       # An email while a run is still going, if it takes longer than promised (src/lakehouse/sla.py).
       health:
         rules:
@@ -152,7 +152,7 @@ resources:
       schedule:
         quartz_cron_expression: "0 0 3 1 * ?"
         timezone_id: Asia/Kolkata
-        pause_status: UNPAUSED
+        pause_status: ${var.schedules_status}
       email_notifications:
         on_failure:
           - ${workspace.current_user.userName}

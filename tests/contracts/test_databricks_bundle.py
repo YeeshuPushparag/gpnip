@@ -81,7 +81,7 @@ def test_the_daily_job_runs_every_night_after_the_daily_files():
     files = read(ROOT / "airflow" / "dags" / "gpnip_daily_files.py")
 
     assert schedule == {"quartz_cron_expression": "0 0 2 * * ?", "timezone_id": "Asia/Kolkata",
-                        "pause_status": "UNPAUSED"}
+                        "pause_status": "${var.schedules_status}"}
     assert 'CronTriggerTimetable("0 1 * * *", timezone=ZONE)' in files and 'ZONE = "Asia/Kolkata"' in files
 
 
@@ -176,9 +176,9 @@ def test_a_backfill_ends_with_the_daily_job():
     assert after(lakehouse) == {"backfill"}
 
 
-def test_the_monthly_training_is_switched_on():
+def test_the_monthly_training_has_its_schedule():
     schedule = JOBS["gpnip_train_fraud_model"]["schedule"]
-    assert (schedule["quartz_cron_expression"], schedule["pause_status"]) == ("0 0 3 1 * ?", "UNPAUSED")
+    assert (schedule["quartz_cron_expression"], schedule["pause_status"]) == ("0 0 3 1 * ?", "${var.schedules_status}")
 
 
 def test_a_replay_ends_with_the_daily_job():
@@ -274,7 +274,7 @@ def test_a_deleted_customer_does_not_stop_the_pipeline():
 # --- values that do not belong in the code --------------------------------------
 
 def test_no_variable_has_a_value_in_the_repository():
-    assert set(CONFIG["variables"]) == {"kafka_brokers", "data_bucket", "warehouse_id", "live_status"}
+    assert set(CONFIG["variables"]) == {"kafka_brokers", "data_bucket", "warehouse_id", "live_status", "schedules_status"}
     assert not [name for name, v in CONFIG["variables"].items() if "default" in v]
 
 

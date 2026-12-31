@@ -72,15 +72,21 @@ def warehouse_id(rows):
     return min(rows, key=lambda row: (not row.get("enable_serverless_compute"), row["name"]))["id"]
 
 
-def live_status(job):
-    """Whether the live stream is on now, in Databricks' words."""
-    return job["settings"]["continuous"]["pause_status"]
-
-
-def live_settings(job, status):
-    """The complete settings of the live job, with only the switch changed."""
+def switch_of(job):
+    """The part of the job that starts it by itself: the live stream runs continuously, others have a schedule."""
     settings = job["settings"]
-    settings["continuous"]["pause_status"] = status
+    return settings.get("continuous") or settings["schedule"]
+
+
+def status(job):
+    """Whether the job starts by itself now, in Databricks' words."""
+    return switch_of(job)["pause_status"]
+
+
+def new_settings(job, wanted):
+    """The complete settings of the job, with only the switch changed."""
+    settings = job["settings"]
+    switch_of(job)["pause_status"] = wanted
 
     return {"job_id": job["job_id"], "new_settings": settings}
 
@@ -115,10 +121,10 @@ def main(command, *args):
         print(pipeline_id(json.load(sys.stdin)))
     elif command == "warehouse":
         print(warehouse_id(json.load(sys.stdin)))
-    elif command == "live-status":
-        print(live_status(json.load(sys.stdin)))
-    elif command == "live-settings":
-        print(json.dumps(live_settings(json.load(sys.stdin), args[0])))
+    elif command == "status":
+        print(status(json.load(sys.stdin)))
+    elif command == "settings":
+        print(json.dumps(new_settings(json.load(sys.stdin), args[0])))
     elif command == "app-status":
         print("on" if app_is_on(json.load(sys.stdin)) else "off")
     elif command == "bound":
