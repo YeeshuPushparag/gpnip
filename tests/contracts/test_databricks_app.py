@@ -2,7 +2,9 @@
 import os
 import re
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 import yaml
@@ -45,7 +47,8 @@ ANSWERS = {
     "CLUES": [{"payments_1h": 4, "merchants_1h": 1, "smallest_1h": 1.0, "same_shop_15m": 4, "countries_2h": 1,
                "minutes_since_last": 0.5}],
     "CARD": [{"card_id": "card-000000003", "customer_id": "cust-000000002"}], "CUSTOMER": [{"city": "Berlin"}],
-    "CARD_ALARMS": [{k: ALARM[k] for k in ("time", "rule", "payments")}], "DECIDE": [], "HISTORY": [],
+    "CARDHOLDER": [{"name": "Ada Lovelace", "email": "ada@example.test"}], "BANKS": [{"bank": "iss-001"}, {"bank": "iss-002"}],
+    "CARD_ALARMS": [{k: ALARM[k] for k in ("time", "rule", "payments")}], "DECIDE": [], "HISTORY": [], "DECISIONS": [{"transaction_id": "txn-b001-000000007", "fraud_status": "FRAUD"}],
 }
 
 
@@ -75,6 +78,15 @@ def desk(monkeypatch):
         return page, house
 
     return start
+
+
+def first_page(name):
+    """The app as if it opened with another page: the test tool cannot click in the menu."""
+    text = (APP / "app.py").read_text(encoding="utf-8").replace(", default=True)", ")")
+    text = text.replace(f'url_path="{name}")', f'url_path="{name}", default=True)')
+    page = AppTest.from_string(text, default_timeout=60).run()
+    assert not page.exception
+    return page
 
 
 def press(page, label):
@@ -146,7 +158,10 @@ def test_a_decision_is_saved_with_its_author(desk):
     assert row.pop("decision_id")
     assert row == {"ids": "txn-b001-000000007", "fraud_status": "FRAUD", "comment": "four tiny payments",
                    "decided_by": ANALYST}
-    assert "Saved" in page.success[0].value
+    assert page.toast[0].value == page.success[0].value == "Saved: 1 payment marked as fraud."
+
+    page.run()
+    assert page.success and not page.toast, "the line stays when the page is drawn again, the pop-up comes once"
 
 
 @pytest.mark.parametrize("who, status, comment", [
@@ -156,6 +171,33 @@ def test_nothing_is_saved_without_a_name_a_status_and_a_reason(desk, who, status
     page, house = desk(who=who)
     decide(page, status, comment)
     assert page.error and not written(house)
+
+
+def test_decisions_can_be_searched_and_filtered_by_day_and_status(desk):
+    _, house = desk()
+    page = first_page("decisions")
+    status, days = page.segmented_control
+    status.set_value("FRAUD")
+    days.set_value("Yesterday")
+    page.text_input[0].set_value(" Card Testing ")
+    page.run()
+
+    assert not page.exception
+    yesterday = str(datetime.now(ZoneInfo("Asia/Kolkata")).date() - timedelta(days=1))
+    assert house.asked[-1] == ("DECISIONS", {
+        "words": "Card Testing", "fraud_status": "FRAUD", "first_day": yesterday, "last_day": yesterday})
+
+
+def test_the_list_can_be_filtered_by_bank_and_day(desk):
+    _, house = desk()
+    page = first_page("to-check")
+    page.selectbox[0].set_value("iss-002")
+    page.segmented_control[2].set_value("Today").run()
+    assert not page.exception
+    today = str(datetime.now(ZoneInfo("Asia/Kolkata")).date())
+    asked = [values for name, values in house.asked if name == "WAITING"]
+    assert asked[0]["bank"] == "ALL" and asked[-1]["bank"] == "iss-002"
+    assert asked[0]["first_day"] == "2000-01-01" and asked[-1]["first_day"] == asked[-1]["last_day"] == today
 
 
 # --- the warehouse ------------------------------------------------------------
@@ -176,8 +218,19 @@ def test_a_closed_connection_is_opened_again_once(monkeypatch):
 
 # --- rights -------------------------------------------------------------------
 
+@pytest.mark.parametrize("who, hidden, asked_for", [(ANALYST, False, ANALYST), (ANALYST, True, ""), (None, False, "")])
+def test_the_cardholder_is_asked_for_in_the_name_of_the_analyst(desk, who, hidden, asked_for):
+    page, house = desk(who=who)
+    search(page, "card-000000003")
+    page.toggle[0].set_value(hidden).run()
+    assert not page.exception
+    assert [v for n, v in house.asked if n == "CARDHOLDER"][-1] == {"id": "cust-000000002", "who": asked_for}
+
+
 def test_the_app_may_read_exactly_what_it_asks_for():
-    used = {table for text in TEXTS.values() for table in re.findall(r"gpnip\.(\w+\.\w+)", text)}
+    used = {table for text in TEXTS.values() for table in re.findall(r"gpnip\.(\w+\.\w+)(?!\w|\()", text)}
+    assert set(re.findall(r"gpnip\.(\w+\.\w+)\(", " ".join(TEXTS.values()))) == set(
+        re.findall(r"GRANT EXECUTE ON FUNCTION gpnip\.(\S+)", NOTEBOOK)) == {"security.cardholder"}
     granted = set(re.findall(r'"(\w+\.\w+)"', re.search(r"READ = \[(.*?)\]", NOTEBOOK, re.S).group(1)))
     assert used == granted
     # No personal data, and not the answers that the fraud model is measured with.

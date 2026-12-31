@@ -15,7 +15,9 @@ change by itself.
    what the model said at that moment. Delta refuses to change or delete rows (`delta.appendOnly`). The view
    `fraud_status` gives the newest decision for each payment.
 3. **The app has a login of its own and few rights:** read the tables it shows, add decisions, nothing else. It cannot
-   read names, emails or phone numbers, nor the true answers that the model is measured with.
+   read the customers, nor the true answers that the model is measured with. For the cardholder it asks the function
+   `security.cardholder`, with the email of the analyst: people in `security.access_list` with permission see name and
+   email, everyone else `***`. A mask on the table would not work here, since it would only see the app.
 4. The page Live asks again every 5 seconds, and stops after 60 minutes.
 5. **The training takes the analyst's last word** instead of the known answer. "Under review" counts as undecided.
 6. A deployment does not start the app, because it uses compute. Jenkins switches it on and off.

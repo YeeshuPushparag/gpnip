@@ -109,7 +109,7 @@ investigate a payment, card or customer, and decide what is fraud.
 
 A deployment creates the app and uploads its code, but does not start it. The Jenkins job `gpnip-databricks` does:
 `app-on` runs `notebooks/11_analyst_app` (the table for the decisions, the rights of the app) and starts the app with the
-deployed code; `app-off` stops it. Use `app-on` again after a change of the app. Its address is in the workspace under
+deployed code; `app-off` stops it. A deployment starts a running app again, so it gets the new code; one that is off stays off. Its address is in the workspace under
 **Compute**, **Apps**.
 
 The page Live asks the SQL warehouse every 5 seconds while it is open, for 60 minutes at most.

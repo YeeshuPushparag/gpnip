@@ -2,22 +2,27 @@
 import re
 import time
 import uuid
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import altair as alt
 import pandas as pd
 import streamlit as st
+from databricks import sql
 
 import queries
-from warehouse import ask
+from warehouse import ZONE, ask
 
 REFRESH_SECONDS = 5
 # A page that somebody forgot must not keep the warehouse awake all night.
 LIVE_MINUTES = 60
+SAVED_SECONDS = 10
 
 IDS = re.compile(r"(txn)-b\d+-\d+|(card)-\d+|(cust)-\d+")
 WORDS = {
     "NOT_CHECKED": "not checked", "UNDER_REVIEW": "under review", "FRAUD": "fraud", "NOT_FRAUD": "not fraud",
 }
+DAYS = ["Today", "Yesterday", "Last 7 days", "All", "Choose"]
 RULES = {
     "CARD_TESTING": "tries the card with tiny amounts in one shop",
     "MANY_PAYMENTS": "many payments within 10 minutes",
@@ -33,6 +38,22 @@ def kind_of(text):
     """'txn', 'card' or 'cust' for a complete id, otherwise None."""
     match = IDS.fullmatch(text)
     return next(part for part in match.groups() if part) if match else None
+
+
+def choose_days(place, key, default="All"):
+    """Buttons for the usual periods, and a calendar for any other. Gives the first and the last day."""
+    today = datetime.now(ZoneInfo(ZONE)).date()
+    choice = place.segmented_control("Day", DAYS, default=default, required=True, key=f"days-{key}")
+
+    if choice == "Choose":
+        days = place.date_input("From and to", (today - timedelta(days=6), today), max_value=today, key=f"dates-{key}")
+        # While somebody picks the second day, there is only the first one.
+        return days[0], days[-1]
+
+    return {
+        "Today": (today, today), "Yesterday": (today - timedelta(days=1),) * 2,
+        "Last 7 days": (today - timedelta(days=6), today), "All": (date(2000, 1, 1), today),
+    }[choice]
 
 
 def open_page(wanted):
@@ -130,18 +151,23 @@ def waiting_page():
     boxes[1].metric("Challenge, not checked", f"{int(counts.challenge):,}")
     boxes[2].metric("Under review", f"{int(counts.under_review):,}")
 
-    left, right = st.columns(2)
+    left, right = st.columns([1, 2])
     says = left.segmented_control("The model says", ["BLOCK", "CHALLENGE"], default="BLOCK", required=True)
     status = right.segmented_control("Fraud status", list(WORDS), default="NOT_CHECKED", required=True,
                                      format_func=WORDS.get)
-    rows = ask(queries.WAITING, model_says=says, fraud_status=status)
+    left, right = st.columns([1, 2])
+    bank = left.selectbox("Bank of the card", ["ALL", *ask(queries.BANKS)["bank"]],
+                          format_func=lambda name: "all banks" if name == "ALL" else name)
+    first, last = choose_days(right, "waiting")
+    rows = ask(queries.WAITING, model_says=says, fraud_status=status, bank=bank,
+               first_day=str(first), last_day=str(last))
 
     if rows.empty:
         st.write("Nothing here.")
         return
 
     st.caption("Newest day first, then the highest score; at most 200. Click the box at the left of a payment to open it.")
-    chosen = table(rows, key=f"waiting-{says}-{status}")
+    chosen = table(rows, key=f"waiting-{says}-{status}-{bank}-{first}-{last}")
 
     if len(chosen):
         open_page(chosen["transaction_id"].iloc[0])
@@ -168,7 +194,9 @@ def decide(ids, key):
     else:
         ask(queries.DECIDE, decision_id=str(uuid.uuid4()), ids=",".join(ids), fraud_status=status,
             comment=comment.strip(), decided_by=analyst())
-        st.session_state.saved = f"Saved: {WORDS[status]}, {len(ids)} payment{'s' if len(ids) > 1 else ''}."
+        text = f"Saved: {len(ids)} payment{'s' if len(ids) > 1 else ''} marked as {WORDS[status]}."
+        st.session_state.saved = (text, time.monotonic())
+        st.session_state.pop_up = text
         st.rerun()
 
 
@@ -177,7 +205,7 @@ def clues(row):
     found = []
 
     if row.payments_1h >= 3:
-        found.append(f"{row.payments_1h} payments with this card within one hour, in {row.merchants_1h} shops")
+        found.append(f"{row.payments_1h} payments with this card within one hour, in {row.merchants_1h} shop{'s' if row.merchants_1h > 1 else ''}")
     if row.same_shop_15m >= 3:
         found.append(f"{row.same_shop_15m} of them in the same shop within 15 minutes")
     if row.payments_1h >= 3 and row.smallest_1h <= 5:
@@ -190,7 +218,24 @@ def clues(row):
     return found
 
 
+def show_cardholder(customer_id):
+    """Name and email, or *** for everybody who may not see personal data."""
+    text, switch = st.columns([3, 2], vertical_alignment="center")
+    hidden = switch.toggle("As other analysts see it", key="hidden")
+
+    try:
+        found = ask(queries.CARDHOLDER, id=customer_id, who="" if hidden else analyst() or "")
+    except sql.Error:
+        text.write("**Cardholder:** could not be read.")
+        return
+
+    for person in found.itertuples():
+        # As code, so *** is not read as formatting.
+        text.markdown(f"**Cardholder:** `{person.name}` · `{person.email}`")
+
+
 def show_payment(payment):
+    show_cardholder(payment.customer_id)
     boxes = st.columns(4)
     boxes[0].metric("Amount", f"{payment.amount:,.2f} {payment.currency}")
     boxes[1].metric("Payment status", payment.payment_status.replace("_", " ").lower())
@@ -223,7 +268,7 @@ def show_payment(payment):
 
     if not earlier.empty:
         st.subheader("Decisions so far")
-        table(earlier.drop(columns="transaction_id"))
+        table(earlier)
 
     here = st.columns(2)
 
@@ -252,8 +297,14 @@ def show_payments(rows, wanted):
 def investigate_page():
     st.title("Investigate")
 
-    if "saved" in st.session_state:
-        st.success(st.session_state.pop("saved"))
+    if "pop_up" in st.session_state:
+        st.toast(st.session_state.pop("pop_up"), icon=":material/check_circle:", duration=SAVED_SECONDS)
+
+    # The page is often drawn again right after saving. The green line must not be gone with that.
+    text, saved_at = st.session_state.get("saved", ("", 0))
+
+    if text and time.monotonic() - saved_at < SAVED_SECONDS:
+        st.success(text)
 
     # A widget's value may only be set before the widget is drawn.
     if "wanted" in st.session_state:
@@ -290,6 +341,9 @@ def investigate_page():
         st.warning("Nothing was found for this id.")
         return
 
+    for holder in cards["customer_id"].head(1):
+        show_cardholder(holder)
+
     if kind == "cust":
         table(customer)
 
@@ -313,13 +367,20 @@ def investigate_page():
 def decisions_page():
     st.title("Decisions")
     st.write("Who decided what, when and why. Nothing here is ever changed; a new decision is a new line.")
-    rows = ask(queries.HISTORY, id="")
+
+    left, right = st.columns([2, 3])
+    words = st.text_input("Search", placeholder="a payment, card, customer, person or a word of the reason").strip()
+    status = left.segmented_control("Fraud status", ["ALL", "FRAUD", "NOT_FRAUD", "UNDER_REVIEW"], default="ALL",
+                                    required=True, format_func=lambda name: WORDS.get(name, "all"))
+    first, last = choose_days(right, "decisions")
+    rows = ask(queries.DECISIONS, words=words, fraud_status=status, first_day=str(first), last_day=str(last))
 
     if rows.empty:
-        st.write("No decision yet.")
+        st.write("No decision fits.")
         return
 
-    chosen = table(rows, key="decisions")
+    st.caption(f"{len(rows)} decisions" if len(rows) < 500 else "The newest 500 decisions")
+    chosen = table(rows, key=f"decisions-{words}-{status}-{first}-{last}")
 
     if len(chosen):
         open_page(chosen["transaction_id"].iloc[0])

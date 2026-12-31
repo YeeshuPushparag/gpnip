@@ -90,7 +90,8 @@ service_levels = judge({
         WHERE _ingested_at >= CAST(:start AS TIMESTAMP)
     """, start=START) if START else None,
     "a live event reaches Databricks": number("""
-        SELECT max(average_delay_seconds)
+        -- 95 of 100 minutes: when the stream starts or a deployment restarts it, a few minutes are slower.
+        SELECT percentile(average_delay_seconds, 0.95)
         FROM gpnip.realtime.payments_per_minute
         WHERE minute > (SELECT max(minute) FROM gpnip.realtime.payments_per_minute) - INTERVAL 2 HOURS
     """),

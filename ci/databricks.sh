@@ -119,6 +119,12 @@ live() {
     echo "The live stream gpnip_live_stream is now $1"
 }
 
+# Both wait for the end. Without its rights the app would show only errors.
+start_app() {
+    databricks bundle run gpnip_app_rights
+    databricks bundle run gpnip_analyst
+}
+
 plan() {
     rm -f "$PLAN" "$SUMMARY"
     databricks bundle validate --strict
@@ -169,10 +175,17 @@ bind)
 deploy)
     look_up_values
     [ -f "$PLAN" ] || plan
+    # Before the first deployment there is no app, which counts as off.
+    APP="$({ databricks apps get gpnip-analyst -o json 2>/dev/null || echo '{}'; } | python3 ci/databricks_plan.py app-status)"
     # Refused by Databricks if somebody deployed after the plan was made.
     databricks bundle deploy --plan "../$PLAN"
     rm -f "$PLAN"
     databricks bundle summary
+
+    # A running app keeps its old code until it is started again. One that is off stays off.
+    if [ "$APP" = on ]; then
+        start_app
+    fi
     ;;
 live-on)
     live UNPAUSED
@@ -182,9 +195,7 @@ live-off)
     ;;
 app-on)
     look_up_values
-    # Both wait for the end. Without its rights the app would show only errors.
-    databricks bundle run gpnip_app_rights
-    databricks bundle run gpnip_analyst
+    start_app
     ;;
 app-off)
     databricks apps stop gpnip-analyst

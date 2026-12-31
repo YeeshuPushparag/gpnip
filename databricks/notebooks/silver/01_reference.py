@@ -50,7 +50,6 @@
 # MAGIC   card_token           STRING,
 # MAGIC   customer_id          STRING,
 # MAGIC   issuer_id            STRING,
-# MAGIC   card_brand           STRING,
 # MAGIC   card_type            STRING,
 # MAGIC   card_status          STRING,
 # MAGIC   expiry_month         INT,

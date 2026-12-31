@@ -20,7 +20,7 @@
 # MAGIC CREATE OR REPLACE TABLE gpnip.gold.dim_card
 # MAGIC COMMENT 'Cards for analysis, without the card token'
 # MAGIC AS SELECT
-# MAGIC   card_id, customer_id, issuer_id, card_brand, card_type, card_status,
+# MAGIC   card_id, customer_id, issuer_id, card_type, card_status,
 # MAGIC   issuing_country_code,
 # MAGIC   make_date(expiry_year, expiry_month, 1) AS expiry_month
 # MAGIC FROM gpnip.silver.cards;

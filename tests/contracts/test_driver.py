@@ -241,13 +241,19 @@ def test_every_stage_appears(result):
 
 
 def test_labels_never_leak_into_events(result):
-    text = json.dumps(result["events"])
+    # The rules that fired are no secret, and one of them is called CARD_TESTING like the scenario.
+    events = [
+        {**e, "payload": {k: v for k, v in e["payload"].items() if k != "rules_triggered"}}
+        for e in result["events"]
+    ]
+    text = json.dumps(events)
 
     for forbidden in (
         "is_fraud", "fraud_scenario", "fraud_case", "CARD_TESTING",
         "VELOCITY_BURST", "FOREIGN_HIGH_VALUE", "HIGH_VALUE_ANOMALY",
     ):
-        assert forbidden not in text
+        found = forbidden in text  # not in the assert: pytest would compare megabytes of text
+        assert not found, forbidden
 
     assert len(result["labels"]) == len(result["transactions"])
     assert any(l["is_fraud"] for l in result["labels"])

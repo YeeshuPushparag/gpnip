@@ -1,7 +1,7 @@
 # GPNIP: Global Payment Network & Intelligence Platform
 
-A card payment network in miniature, from the moment somebody pays until a fraud analyst decides. A simulator plays the
-customers, shops and banks. AWS moves the payments, Databricks turns them into checked tables, finds fraud and shows the
+A card payment network in miniature, from the moment somebody pays until a fraud analyst decides. It is the part between
+the bank of the shop and the bank of the customer. A simulator plays the customers, shops and banks. AWS moves the payments, Databricks turns them into checked tables, finds fraud and shows the
 results.
 
 **All data is simulated.** No real person or card is in it. The benefit: the true answers are known, so every count and

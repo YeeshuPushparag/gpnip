@@ -102,6 +102,7 @@ echo "brokers $BUNDLE_VAR_kafka_brokers bucket $BUNDLE_VAR_data_bucket" >> "$STU
 case "$*" in
   "jobs get 7 -o json") echo '{"settings": {"tasks": [{"pipeline_task": {"pipeline_id": "p-1"}}]}}' ;;
   "jobs list -o json") echo "$STUB_JOBS" ;;
+  "apps get gpnip-analyst -o json") [ -n "$STUB_APP" ] && printf '{"compute_status": {"state": "%s"}}' "$STUB_APP" || exit 1 ;;
   "api get /api/2.2/jobs/get?job_id=7") echo "$STUB_LIVE" ;;
   "warehouses list -o json") echo '[{"id": "w-1", "name": "Starter"}]' ;;
   *"summary -o json"*) echo "$STUB_SUMMARY" ;;
@@ -358,6 +359,16 @@ def test_the_app_gets_its_rights_before_it_starts(job):
 
     result, calls = job("app-off")
     assert result.returncode == 0 and calls == ["apps stop gpnip-analyst"]
+
+
+@needs_bash
+@pytest.mark.parametrize("state, started", [("ACTIVE", True), ("STOPPED", False), ("", False)])
+def test_a_deployment_starts_only_a_running_app_again(job, state, started):
+    result, calls = job("deploy", STUB_APP=state)
+    assert result.returncode == 0, result.stderr
+    runs = [c for c in calls if c.startswith("bundle run")]
+    assert runs == (["bundle run gpnip_app_rights", "bundle run gpnip_analyst"] if started else [])
+    assert calls.index("apps get gpnip-analyst -o json") < next(n for n, c in enumerate(calls) if c.startswith("bundle deploy"))
 
 
 def test_the_manual_job_never_starts_by_itself_and_plans_first():

@@ -85,6 +85,11 @@ def live_settings(job, status):
     return {"job_id": job["job_id"], "new_settings": settings}
 
 
+def app_is_on(app):
+    """Whether the app is running or just starting."""
+    return app.get("compute_status", {}).get("state") in ("ACTIVE", "STARTING", "UPDATING")
+
+
 def bound(answer):
     """'name id' of everything the bundle manages already."""
     return [f"{name} {item['id']}"
@@ -114,6 +119,8 @@ def main(command, *args):
         print(live_status(json.load(sys.stdin)))
     elif command == "live-settings":
         print(json.dumps(live_settings(json.load(sys.stdin), args[0])))
+    elif command == "app-status":
+        print("on" if app_is_on(json.load(sys.stdin)) else "off")
     elif command == "bound":
         print("\n".join(bound(json.load(sys.stdin))))
     else:

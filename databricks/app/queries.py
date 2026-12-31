@@ -37,19 +37,24 @@ ALARMS = """
 WAITING = """
     SELECT
       r.transaction_id, r.decision AS model_says, round(r.risk_score, 3) AS score,
+      coalesce(s.fraud_status, 'NOT_CHECKED') AS fraud_status,
       date_format(from_utc_timestamp(f.transaction_timestamp, :zone), 'yyyy-MM-dd HH:mm') AS paid_at,
       CAST(f.amount_usd AS DOUBLE) AS usd, m.merchant_name AS shop, m.merchant_category AS category,
-      f.is_cross_border AS abroad, f.payment_status, f.card_id,
-      coalesce(s.fraud_status, 'NOT_CHECKED') AS fraud_status
+      f.is_cross_border AS abroad, f.payment_status, f.card_id, f.issuer_id AS bank
     FROM gpnip.gold.payment_risk        AS r
     JOIN gpnip.gold.fact_payments       AS f ON r.transaction_id = f.transaction_id
     LEFT JOIN gpnip.gold.dim_merchant   AS m ON f.merchant_id = m.merchant_id
     LEFT JOIN gpnip.review.fraud_status AS s ON r.transaction_id = s.transaction_id
     WHERE r.decision = :model_says
+      AND (:bank = 'ALL' OR f.issuer_id = :bank)
       AND coalesce(s.fraud_status, 'NOT_CHECKED') = :fraud_status
-    ORDER BY CAST(f.transaction_timestamp AS DATE) DESC, r.risk_score DESC, r.transaction_id
+      AND CAST(from_utc_timestamp(f.transaction_timestamp, :zone) AS DATE)
+          BETWEEN CAST(:first_day AS DATE) AND CAST(:last_day AS DATE)
+    ORDER BY CAST(from_utc_timestamp(f.transaction_timestamp, :zone) AS DATE) DESC, r.risk_score DESC, r.transaction_id
     LIMIT 200
 """
+
+BANKS = "SELECT issuer_id AS bank FROM gpnip.gold.issuer_performance ORDER BY issuer_id"
 
 COUNTS = """
     SELECT
@@ -82,10 +87,10 @@ PAYMENTS = """
       p.transaction_id,
       date_format(from_utc_timestamp(p.transaction_timestamp, :zone), 'yyyy-MM-dd HH:mm:ss') AS paid_at,
       round(p.amount, 2) AS amount, p.currency_code AS currency,
-      m.merchant_name AS shop, m.merchant_category AS category, m.country AS shop_country,
-      p.channel, p.is_cross_border AS abroad, p.payment_status,
       r.decision AS model_says, round(r.risk_score, 3) AS score, r.model_version,
       coalesce(s.fraud_status, 'NOT_CHECKED') AS fraud_status,
+      m.merchant_name AS shop, m.merchant_category AS category, m.country AS shop_country,
+      p.channel, p.is_cross_border AS abroad, p.payment_status,
       p.card_id, p.customer_id
     FROM (SELECT * FROM found UNION ALL SELECT * FROM live) AS p
     LEFT JOIN gpnip.gold.dim_merchant   AS m ON p.merchant_id = m.merchant_id
@@ -117,12 +122,15 @@ CLUES = """
 """
 
 CARD = """
-    SELECT card_id, customer_id, card_brand AS brand, card_type AS type, card_status AS status,
+    SELECT card_id, customer_id, card_type AS type, card_status AS status,
            issuer_id AS bank, issuing_country_code AS country
     FROM gpnip.gold.dim_card
     WHERE {where}
     ORDER BY card_id
 """
+
+# The function decides what this person may see; the app itself cannot read the names.
+CARDHOLDER = "SELECT name, email FROM gpnip.security.cardholder(:id, :who)"
 
 CUSTOMER = """
     SELECT city, country, customer_segment AS segment, customer_status AS status,
@@ -154,11 +162,31 @@ DECIDE = """
     WHERE NOT EXISTS (SELECT 1 FROM gpnip.review.fraud_decisions WHERE decision_id = :decision_id)
 """
 
+# All decisions about one payment.
 HISTORY = """
     SELECT date_format(from_utc_timestamp(decided_at, :zone), 'yyyy-MM-dd HH:mm:ss') AS time,
-           transaction_id, fraud_status, comment, decided_by, model_decision AS model_said
+           fraud_status, model_decision AS model_said, comment, decided_by
     FROM gpnip.review.fraud_decisions
-    WHERE :id = '' OR transaction_id = :id
+    WHERE transaction_id = :id
     ORDER BY decided_at DESC
-    LIMIT 200
+"""
+
+# :words is looked for in every column that a person would search. An empty text is in all of them.
+DECISIONS = """
+    SELECT
+      date_format(from_utc_timestamp(d.decided_at, :zone), 'yyyy-MM-dd HH:mm:ss') AS time,
+      d.transaction_id, coalesce(f.card_id, p.card_id) AS card_id,
+      d.fraud_status, d.model_decision AS model_said, d.comment, d.decided_by
+    FROM gpnip.review.fraud_decisions        AS d
+    LEFT JOIN gpnip.gold.fact_payments       AS f ON d.transaction_id = f.transaction_id
+    LEFT JOIN gpnip.realtime.purchases       AS p ON d.transaction_id = p.transaction_id
+    WHERE CAST(from_utc_timestamp(d.decided_at, :zone) AS DATE)
+          BETWEEN CAST(:first_day AS DATE) AND CAST(:last_day AS DATE)
+      AND (:fraud_status = 'ALL' OR d.fraud_status = :fraud_status)
+      AND contains(
+        lower(concat_ws(' ', d.transaction_id, f.card_id, p.card_id, f.customer_id, p.customer_id,
+                        d.comment, d.decided_by)),
+        lower(:words))
+    ORDER BY d.decided_at DESC, d.transaction_id
+    LIMIT 500
 """

@@ -58,14 +58,14 @@ def generate_cards(
         expiry_year = current_year + rng.randint(1, 5)
         expiry_month = rng.randint(1, 12)
 
+        # Not used. Without this draw, the same seed would give other cards than the world in S3 has.
+        rng.choice(range(3))
+
         cards.append({
             "card_id": f"card-{index:09d}",
             "card_token": f"token-{index:012d}",
             "customer_id": customer["customer_id"],
             "issuer_id": issuer["issuer_id"],
-            "card_brand": rng.choice(
-                ["VISA", "MASTERCARD", "AMEX"]
-            ),
             "card_type": rng.choice(
                 ["CREDIT", "DEBIT", "PREPAID"]
             ),
