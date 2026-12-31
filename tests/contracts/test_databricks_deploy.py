@@ -107,6 +107,7 @@ case "$*" in
   "api get /api/2.2/jobs/get?job_id=7") echo "$STUB_LIVE" ;;
   "api get /api/2.2/jobs/get?job_id=8") echo "$STUB_NIGHT" ;;
   "api get /api/2.2/jobs/get?job_id=9") echo "$STUB_NIGHT" | sed 's/8/9/' ;;
+  "alerts-v2 list-alerts -o json") echo "$STUB_ALERTS" ;;
   "warehouses list -o json") echo '[{"id": "w-1", "name": "Starter"}]' ;;
   *"summary -o json"*) echo "$STUB_SUMMARY" ;;
   *"plan -o json"*) printf '{"plan": {"resources.pipelines.gpnip_live": {"action": "%s"}}}' "$STUB_ACTION" ;;
@@ -129,6 +130,12 @@ def live(status):
 def night(status):
     return json.dumps({"job_id": 8, "settings": {
         "name": "a job", "schedule": {"quartz_cron_expression": "0 0 2 * * ?", "pause_status": status}, "tasks": []}})
+
+
+def alert(status, **more):
+    return {"id": "a-1", "display_name": "gpnip_check_warnings", "query_text": "SELECT\n  1", "warehouse_id": "w-1",
+            "evaluation": {"source": {"name": "problems"}}, "lifecycle_state": "ACTIVE",
+            "schedule": {"quartz_cron_schedule": "0 0 9 * * ?", "pause_status": status}, **more}
 
 
 AWS = r'''
@@ -187,7 +194,7 @@ def job(tmp_path):
             env={"PATH": f"{tools}:/usr/bin:/bin", "STUB_LOG": str(log),
                  "HOME": str(tmp_path / "home"), "STUB_DOWNLOADS": str(downloads),
                  "DATABRICKS_HOST": "https://workspace", "DATABRICKS_TOKEN": "secret-token",
-                 "STUB_ACTION": "update", "STUB_SUMMARY": "{}", "STUB_LIVE": live("PAUSED"), "STUB_NIGHT": night("UNPAUSED"), "STUB_JOBS": jobs("gpnip_lakehouse", "gpnip_backfill", "gpnip_live"), **env})
+                 "STUB_ACTION": "update", "STUB_SUMMARY": "{}", "STUB_LIVE": live("PAUSED"), "STUB_NIGHT": night("UNPAUSED"), "STUB_ALERTS": json.dumps([alert("UNPAUSED")]), "STUB_JOBS": jobs("gpnip_lakehouse", "gpnip_backfill", "gpnip_live"), **env})
         calls = re.findall(r"^cli (.+)", log.read_text(), re.M)
         return result, calls
 
@@ -390,6 +397,22 @@ def test_the_schedules_have_a_button(job, action, before, after):
     assert [s["job_id"] for s in sent] == [8, 9]
     assert all(s["new_settings"] == json.loads(night(after))["settings"] for s in sent), "only the switch changes"
     assert not [c for c in calls if c.startswith("bundle") or "cancel" in c], "a running job may finish"
+
+    patch, = [c for c in calls if c.startswith("api patch")]
+    address, body = patch.split(" --json ")
+    assert address == "api patch /api/2.0/alerts/a-1?update_mask=schedule.pause_status"
+    assert json.loads(body)["schedule"] == {"quartz_cron_schedule": "0 0 9 * * ?", "pause_status": after}
+
+
+@pytest.mark.parametrize("alerts", [None, [], [alert("PAUSED"), alert("PAUSED", id="a-2")], [alert("PAUSED", lifecycle_state="DELETED")]])
+def test_the_alert_is_not_guessed(alerts):
+    with pytest.raises(SystemExit, match="there should be one"):
+        databricks_plan.alert_update(alerts, "gpnip_check_warnings", "PAUSED")
+
+
+def test_a_deleted_alert_does_not_count():
+    old = alert("UNPAUSED", id="a-0", lifecycle_state="DELETED")
+    assert databricks_plan.alert_update([old, alert("UNPAUSED")], "gpnip_check_warnings", "PAUSED")[0] == "a-1"
 
 
 @needs_bash

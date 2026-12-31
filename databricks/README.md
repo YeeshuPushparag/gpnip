@@ -15,7 +15,7 @@ Everything that runs in Databricks, as a bundle (Declarative Automation Bundles)
 
 ## Jobs
 
-The two schedules, of `gpnip_lakehouse` and `gpnip_train_fraud_model`, are switched with the Jenkins job `gpnip-databricks`:
+The three schedules, of `gpnip_lakehouse`, `gpnip_train_fraud_model` and the alert `gpnip_check_warnings`, are switched with the Jenkins job `gpnip-databricks`:
 `schedules-on` and `schedules-off`. A deployment leaves them as they are.
 
 | Job | Starts | Does |

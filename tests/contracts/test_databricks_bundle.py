@@ -356,3 +356,14 @@ def test_the_files_of_a_backfill(value, expected):
 def test_a_wrong_batch_is_refused(value):
     with pytest.raises(ValueError):
         batch_files(value)
+
+
+def test_the_alert_reports_warnings_and_follows_the_schedules():
+    alert, = load("resources/alert.yml")["resources"]["alerts"].values()
+
+    assert "gpnip.monitoring.check_results" in alert["query_text"]
+    assert "problems" == alert["evaluation"]["source"]["name"]
+    assert alert["evaluation"]["comparison_operator"] == "GREATER_THAN"
+    assert alert["evaluation"]["threshold"] == {"value": {"double_value": 0}}
+    assert alert["schedule"]["pause_status"] == "${var.schedules_status}"
+    assert "/api/2.0/alerts" not in read(BUNDLE / "notebooks/06_monitoring.py"), "only the bundle makes the alert"

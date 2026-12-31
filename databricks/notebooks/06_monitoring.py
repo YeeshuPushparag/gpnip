@@ -1,7 +1,7 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # Monitoring
-# MAGIC The pipeline's event log, the times of the daily job, the used compute, and the alert for warnings.
+# MAGIC The pipeline's event log, the times of the daily job, the used compute. The alert for warnings is in resources/alert.yml.
 
 # COMMAND ----------
 
@@ -83,41 +83,3 @@ spark.sql(f"""
 # MAGIC WHERE usage_date >= current_date() - INTERVAL 7 DAYS
 # MAGIC GROUP BY ALL
 # MAGIC ORDER BY usage_date DESC, used DESC;
-
-# COMMAND ----------
-
-NAME = "gpnip_check_warnings"
-
-alert = {
-    "display_name": NAME,
-    "query_text": """
-        SELECT count(*) AS problems
-        FROM gpnip.monitoring.check_results
-        WHERE NOT passed
-          AND checked_at = (SELECT max(checked_at) FROM gpnip.monitoring.check_results)
-    """,
-    "warehouse_id": next(iter(w.warehouses.list())).id,
-    "evaluation": {
-        "source": {"name": "problems", "aggregation": "SUM"},
-        "comparison_operator": "GREATER_THAN",
-        "threshold": {"value": {"double_value": 0}},
-        "notification": {
-            "subscriptions": [{"user_email": w.current_user.me().user_name}]
-        },
-    },
-    "schedule": {
-        "quartz_cron_schedule": "0 0 9 * * ?",
-        "timezone_id": "Asia/Kolkata",
-        "pause_status": "UNPAUSED",
-    },
-}
-
-existing = [
-    a for a in w.api_client.do("GET", "/api/2.0/alerts").get("alerts", [])
-    if a["display_name"] == NAME and a.get("lifecycle_state") == "ACTIVE"
-]
-
-if existing:
-    print("the alert exists already:", existing[0]["id"])
-else:
-    print("created:", w.api_client.do("POST", "/api/2.0/alerts", body=alert)["id"])

@@ -91,6 +91,19 @@ def new_settings(job, wanted):
     return {"job_id": job["job_id"], "new_settings": settings}
 
 
+def alert_update(alerts, name, wanted):
+    """The id of the alert and the body that changes its switch. A deleted alert stays in the list for a while."""
+    found = [a for a in alerts or [] if a["display_name"] == name and a.get("lifecycle_state") != "DELETED"]
+
+    if len(found) != 1:
+        raise SystemExit(f"error: {len(found)} alerts are called {name}, there should be one")
+
+    alert = found[0]
+    body = {key: alert[key] for key in ("display_name", "query_text", "warehouse_id", "evaluation", "schedule")}
+
+    return alert["id"], {**body, "schedule": {**alert["schedule"], "pause_status": wanted}}
+
+
 def app_is_on(app):
     """Whether the app is running or just starting."""
     return app.get("compute_status", {}).get("state") in ("ACTIVE", "STARTING", "UPDATING")
@@ -125,6 +138,9 @@ def main(command, *args):
         print(status(json.load(sys.stdin)))
     elif command == "settings":
         print(json.dumps(new_settings(json.load(sys.stdin), args[0])))
+    elif command == "alert":
+        alert, body = alert_update(json.load(sys.stdin), *args)
+        print(alert, json.dumps(body))
     elif command == "app-status":
         print("on" if app_is_on(json.load(sys.stdin)) else "off")
     elif command == "bound":

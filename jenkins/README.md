@@ -106,7 +106,7 @@ switches the live stream; a deployment leaves it as it is.
 | `bind` | Once: the bundle takes over the pipeline and jobs that exist already. Their settings and data stay as they are until `deploy`. | no |
 | `deploy` | Uploads the code and updates the jobs and the pipeline. Starts nothing. | yes |
 | `live-on`, `live-off` | Switch the live stream. Airflow does the same with its live workflows. | no |
-| `schedules-on`, `schedules-off` | The nightly job and the monthly training start by themselves, or only by hand. A deployment keeps the choice. | no |
+| `schedules-on`, `schedules-off` | The nightly job, the monthly training and the alert run by themselves, or not at all. A deployment keeps the choice. | no |
 | `app-on` | Gives the analyst's app its rights and starts it with the deployed code. After a change of the app a push is enough while it runs: the deployment starts it again. | no |
 | `app-off` | Stops the app. The Free Edition stops it by itself after 24 hours. | no |
 

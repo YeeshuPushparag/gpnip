@@ -4,7 +4,7 @@
 #   bash ci/databricks.sh bind     once: take over the pipeline and jobs that exist already
 #   bash ci/databricks.sh deploy   deploy the saved plan, or make one first
 #   bash ci/databricks.sh live-on  switch the live stream on; live-off switches it off
-#   bash ci/databricks.sh schedules-on   the nightly job and the monthly training start by themselves;
+#   bash ci/databricks.sh schedules-on   the nightly job, the monthly training and the alert run by themselves;
 #                                        schedules-off: only by hand
 #   bash ci/databricks.sh app-on   start the analyst's app with the deployed code; app-off stops it
 #
@@ -125,6 +125,15 @@ switch() {
     echo "$1 is now $2"
 }
 
+# switch_alert PAUSED or UNPAUSED
+switch_alert() {
+    local id body found
+    found="$(databricks alerts-v2 list-alerts -o json | python3 ci/databricks_plan.py alert gpnip_check_warnings "$1")"
+    read -r id body <<<"$found"
+    databricks api patch "/api/2.0/alerts/$id?update_mask=schedule.pause_status" --json "$body" >/dev/null
+    echo "The alert gpnip_check_warnings is now $1"
+}
+
 # Both wait for the end. Without its rights the app would show only errors.
 start_app() {
     databricks bundle run gpnip_app_rights
@@ -202,10 +211,12 @@ live-off)
 schedules-on)
     switch gpnip_lakehouse UNPAUSED
     switch gpnip_train_fraud_model UNPAUSED
+    switch_alert UNPAUSED
     ;;
 schedules-off)  # a run that has begun may finish
     switch gpnip_lakehouse PAUSED
     switch gpnip_train_fraud_model PAUSED
+    switch_alert PAUSED
     ;;
 app-on)
     look_up_values
