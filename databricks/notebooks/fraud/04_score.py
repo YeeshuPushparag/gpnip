@@ -16,7 +16,7 @@ import mlflow
 
 # The shared functions are in databricks/src.
 sys.path.append(os.path.abspath("../../src"))
-from lakehouse.fraud import CHAMPION, MODEL, prepare, scores
+from lakehouse.fraud import CHAMPION, MODEL, learned_already, prepare, scores
 
 # COMMAND ----------
 
@@ -70,7 +70,7 @@ else:
               WHEN n.risk_score >= {challenge} THEN 'CHALLENGE'
               ELSE 'OK'
             END                                   AS decision,
-            f.transaction_timestamp < TIMESTAMP '{champion.tags["learned_until"]}' AS used_in_training,
+            {learned_already(champion.tags)} AS used_in_training,
             {version}                             AS model_version,
             current_timestamp()                   AS scored_at
           FROM new_scores AS n

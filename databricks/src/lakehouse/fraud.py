@@ -1,4 +1,5 @@
 """The fraud model: what it may see, how it is trained and when a new one is better."""
+import pandas as pd
 from sklearn.compose import make_column_transformer
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import average_precision_score, precision_recall_curve, precision_score, recall_score
@@ -7,6 +8,9 @@ from sklearn.preprocessing import OrdinalEncoder
 
 MODEL = "gpnip.ml.fraud_model"
 CHAMPION = "champion"
+
+# Pools of live payments have the batch numbers from 1001, the history has lower ones.
+LIVE_PAYMENT = "^txn-b[0-9]{4}"
 
 # Only what is known at the moment of the payment (columns of gpnip.ml.payment_features).
 TEXT = ["merchant_category", "channel"]
@@ -47,9 +51,7 @@ def answers(payments):
 def split_by_time(payments, train=0.6, check=0.2):
     """Train on the oldest payments, choose the limits on the next, test on the newest."""
     when = payments["transaction_timestamp"]
-    start, length = when.min(), when.max() - when.min()
-    train_end = start + length * train
-    check_end = start + length * (train + check)
+    train_end, check_end = when.quantile(train), when.quantile(train + check)
 
     return (
         payments[when < train_end],
@@ -57,6 +59,31 @@ def split_by_time(payments, train=0.6, check=0.2):
         payments[when >= check_end],
         check_end,
     )
+
+
+def split_by_source(payments):
+    """split_by_time for the history and for the live payments on their own, then put together.
+
+    Live customers behave differently: some go from shop to shop, which nobody does in the history.
+    All live payments are new, so one split over everything would leave them only in the test.
+    """
+    live = payments["transaction_id"].str.match(LIVE_PAYMENT)
+    sources = {name: part for name, part in (("history", payments[~live]), ("live", payments[live])) if len(part)}
+    splits = {name: split_by_time(part) for name, part in sources.items()}
+    train, check, test = (pd.concat([split[n] for split in splits.values()]) for n in range(3))
+
+    return train, check, test, {name: split[3] for name, split in splits.items()}
+
+
+def learned_already(tags):
+    """SQL: whether the model of these tags has learned from the payment f."""
+    # Version 2 and older have one moment, and learned from the history only.
+    history = tags.get("learned_until_history") or tags["learned_until"]
+    live = tags.get("learned_until_live")
+    until_live = f"f.transaction_timestamp < TIMESTAMP '{live}'" if live else "false"
+
+    return (f"CASE WHEN f.transaction_id RLIKE '{LIVE_PAYMENT}' THEN {until_live} "
+            f"ELSE f.transaction_timestamp < TIMESTAMP '{history}' END")
 
 
 def new_model(settings=SETTINGS):

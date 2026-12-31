@@ -16,7 +16,8 @@ import pandas as pd  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "databricks" / "src"))
 from lakehouse.fraud import (  # noqa: E402
-    FEATURES, NUMBERS, SETTINGS, answers, choose_limits, is_better, measure, new_model, prepare, scores, split_by_time,
+    FEATURES, NUMBERS, SETTINGS, answers, choose_limits, is_better, learned_already, measure, new_model, prepare, scores,
+    split_by_source, split_by_time,
 )
 
 NOTEBOOK = (ROOT / "databricks" / "notebooks" / "fraud" / "02_features.py").read_text(encoding="utf-8")
@@ -44,6 +45,28 @@ def test_the_parts_follow_each_other_in_time_and_lose_nothing():
     assert len(train) + len(check) + len(test) == len(table)
     assert train[when].max() < check[when].min() <= check[when].max() < test[when].min()
     assert check[when].max() < learned_until <= test[when].min()
+
+
+def test_live_payments_are_in_every_part():
+    # The live payments are a few hours after 90 days of history: one split would put them all in the test.
+    history, live = payments(3000), payments(500, seed=2)
+    history["transaction_id"] = [f"txn-b020-{n:09d}" for n in range(len(history))]
+    live["transaction_id"] = [f"txn-b1001-{n:09d}" for n in range(len(live))]
+    live["transaction_timestamp"] += pd.Timedelta(days=90)
+
+    *parts, learned_until = split_by_source(pd.concat([history, live]))
+
+    shares = [part["transaction_id"].str.startswith("txn-b1001").sum() for part in parts]
+    assert shares == [300, 100, 100] and sum(len(part) for part in parts) == 3500
+    assert set(learned_until) == {"history", "live"} and learned_until["live"] > learned_until["history"]
+    assert set(split_by_source(history)[3]) == {"history"}
+
+
+def test_a_payment_knows_whether_the_model_learned_from_it():
+    old = learned_already({"learned_until": "2026-12-12 00:00:00"})
+    assert "THEN false ELSE f.transaction_timestamp < TIMESTAMP '2026-12-12 00:00:00'" in old
+    new = learned_already({"learned_until_history": "2026-12-12 00:00:00", "learned_until_live": "2026-12-31 07:00:00"})
+    assert "THEN f.transaction_timestamp < TIMESTAMP '2026-12-31 07:00:00' ELSE" in new
 
 
 def test_the_model_learns_and_meets_an_unknown_category():

@@ -16,6 +16,23 @@ every fraud decision can be checked.
 | First nightly job, with the complete history | 6 min 14 s, all 18 checks passed |
 | Automatic tests | more than 1,350 |
 
+![The page Live of the app: 7,195 payments in 10 minutes and the newest fraud alarms](docs/images/app-live.png)
+
+*The analyst's app while payments are running. It updates itself every 5 seconds; a payment is visible about 2 seconds
+after Kafka received it.*
+
+## One real case from the data
+
+A British card makes 8 payments of 1 to 5 rupees in one Indian airline shop. Two minutes later it pays 4,231 pounds in a
+British department store, and the bank approves it. Alone, the large payment looks normal. In the app, the analyst sees
+the whole story, and the model says BLOCK for all nine.
+
+![A card in the app: eight tiny payments, then a large one](docs/images/app-investigate.png)
+
+The analyst decides, with a reason. A decision is never changed, only added:
+
+![The page Decisions of the app](docs/images/app-decisions.png)
+
 ## How it works
 
 ```mermaid
@@ -50,12 +67,49 @@ flowchart LR
 - **Incremental, and proven right.** The nightly job touches only what changed. It was compared with a complete
   calculation of 2.1 million payments: 0 differences.
 - **Late and broken data.** A broken event waits in a dead-letter table with its reason and can be repaired and replayed.
-- **An honest fraud model.** It is tested only on payments newer than all it learned from. A new model replaces the old one
-  only if it is better on the same payments.
+- **An honest fraud model.** It is tested only on payments newer than those it learned from. A new model replaces the old
+  one only if it is better on the same payments.
+- **A mistake found by looking at the dashboard.** The first live payments showed that the model stopped too many honest
+  shoppers: people who go from shop to shop, which nobody did in the history. The training now learns from history and
+  live payments alike. In a test, 9% of these shoppers were stopped instead of 59%.
 - **An audit trail.** A decision can be added but never changed; Delta Lake itself refuses.
 - **Privacy.** Names and contacts are masked, filtered by country and tagged. One notebook deletes a person everywhere.
 - **Everything is code.** Terraform builds AWS, a Databricks bundle holds the jobs, pipeline, dashboards and app, and
   Jenkins tests every push and deploys it. No AWS key is stored anywhere.
+
+## More pictures
+
+**The nightly job**, from the files in S3 to the refreshed dashboards:
+
+![The graph of the nightly job, all tasks green](docs/images/nightly-job.png)
+
+**The model against simple rules**, on the newest payments of the history. The table on the right also counts live
+payments; the picture was taken before the correction described above.
+
+![Dashboard GPNIP Fraud](docs/images/dashboard-fraud.png)
+
+<details>
+<summary>Dashboard with all payments, masked cardholder, a live alarm, Airflow, the email alert</summary>
+
+**All payments**
+![Dashboard GPNIP Payments](docs/images/dashboard-payments.png)
+
+**What an analyst without the right to see personal data gets**
+![The cardholder is masked](docs/images/app-investigate-masked.png)
+
+**A card right after a live alarm.** The model has not scored it yet; that happens at night.
+![A card with a live alarm](docs/images/app-live-alarm-card.png)
+
+**The workflows of the sending side**
+![Four workflows in Airflow](docs/images/airflow-workflows.png)
+
+**Live switched on:** server, stream, payments, and proof that they arrive
+![The workflow gpnip_live_start](docs/images/airflow-live-start.png)
+
+**A green job can still have something to look at.** Here a check had a warning, and the alert sent an email.
+![The alert was triggered](docs/images/alert.png)
+
+</details>
 
 ## Built with
 

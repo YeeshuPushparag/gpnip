@@ -22,7 +22,7 @@ from mlflow.models import infer_signature
 sys.path.append(os.path.abspath("../../src"))
 from lakehouse.fraud import (
     CHAMPION, FEATURES, MODEL, SETTINGS,
-    answers, choose_limits, is_better, measure, new_model, prepare, scores, split_by_time,
+    answers, choose_limits, is_better, measure, new_model, prepare, scores, split_by_source,
 )
 
 # COMMAND ----------
@@ -51,7 +51,7 @@ payments = prepare(spark.sql("""
 """).toPandas())
 payments["answer"], payments["decided"] = answers(payments)
 
-train, check, test, learned_until = split_by_time(payments)
+train, check, test, learned_until = split_by_source(payments)
 
 for name, part in {"train": train, "check": check, "test": test}.items():
     print(f"{name:6} {len(part):9,} payments   {part['is_fraud'].sum():6,} frauds   "
@@ -115,7 +115,8 @@ if is_better(results, old):
     for tag, value in {
         "block_from": f"{block:.4f}",
         "challenge_from": f"{challenge:.4f}",
-        "learned_until": f"{learned_until:%Y-%m-%d %H:%M:%S}",
+        # Scoring marks the payments before these moments as learned already.
+        **{f"learned_until_{source}": f"{moment:%Y-%m-%d %H:%M:%S}" for source, moment in learned_until.items()},
     }.items():
         client.set_model_version_tag(MODEL, version.version, tag, value)
 

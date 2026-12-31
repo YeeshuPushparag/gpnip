@@ -13,6 +13,10 @@ honest. With the labels (ADR 0031) a model can learn the patterns itself.
    that happens later, such as a chargeback, and not the score of the rules.
 2. **The split is by time:** the oldest 60% to train, the next 20% to choose the limits,
    the newest 20% to test. A random split would let the model learn from the future.
+   History and live payments are split on their own and then put together. Live customers behave
+   differently: 10% of the honest payments belong to a tour through several shops, which the
+   history does not have. Trained on the history alone, the model stopped 59% of these shoppers in
+   a test, and 9% after this change, while it still found 94% of the live frauds (before: 95%).
 3. **Gradient boosting with scikit-learn** on one machine. The data fits into memory, so
    distributed training would only add parts.
 4. **Three answers instead of two:** OK, CHALLENGE (ask for an OTP) and BLOCK. One large
